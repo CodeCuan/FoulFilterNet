@@ -21,6 +21,7 @@ import {
   heartbeatRequest,
   isMiniplayerMuted,
   isStartingUp,
+  isWaitingForLauncher,
   nextHeartbeatAt,
   reduceSession,
   shouldHeartbeat,
@@ -1779,5 +1780,146 @@ describe('session: the on/off toggle (D01)', () => {
 
   it('hides the under-player switch until the settings are loaded', () => {
     assert.equal(deriveSession(notLoaded, media()).toggle.visible, false);
+  });
+});
+
+describe('session: waiting for Doorman to start the service (D04)', () => {
+  /** A snapshot as launcher.js stores it. */
+  const snapshot = (over = {}) =>
+    Object.freeze({ reachable: true, desired: 'on', container: 'running', ready: true, detail: null, idleStopAt: null, error: null, at: 1, ...over });
+  const starting = { type: 'launcher', launcher: snapshot({ container: 'starting', ready: false }) };
+  const ready = { type: 'launcher', launcher: snapshot() };
+  const crashed = { type: 'launcher', launcher: snapshot({ container: 'stopped', ready: false, detail: 'FoulFilterNet exited with code 1.' }) };
+  const unreachable = { type: 'launcher', launcher: snapshot({ reachable: false, desired: null, container: null, ready: false }) };
+  const waiting = () => reduceSession(watching(), starting);
+
+  it('has no snapshot at first', () => {
+    assert.equal(INITIAL_SESSION.launcher, null);
+  });
+
+  it('keeps the snapshot it is given', () => {
+    assert.equal(waiting().launcher.container, 'starting');
+  });
+
+  it('ignores a snapshot that is not an object', () => {
+    const s = watching();
+    assert.equal(reduceSession(s, { type: 'launcher', launcher: 'on' }), s);
+  });
+
+  it('takes null (launcher control has nothing to say)', () => {
+    assert.equal(reduceSession(waiting(), { type: 'launcher', launcher: null }).launcher, null);
+  });
+
+  it('says it is waiting', () => {
+    assert.equal(isWaitingForLauncher(waiting()), true);
+  });
+
+  it('sends no heartbeat while the service starts (it would only be refused)', () => {
+    assert.equal(shouldHeartbeat(waiting()), false);
+  });
+
+  it('schedules none either', () => {
+    assert.equal(nextHeartbeatAt(waiting()), null);
+  });
+
+  it('holds the video, as it does before the first answer', () => {
+    assert.equal(deriveSession(waiting(), media()).gate.action, 'hold');
+  });
+
+  it('holds for the starting reason, not an error', () => {
+    assert.equal(deriveSession(waiting(), media()).gate.reason, 'starting');
+  });
+
+  it('mutes while it holds', () => {
+    assert.equal(deriveSession(waiting(), media()).mode, 'mute');
+  });
+
+  it('says the service is starting in the overlay', () => {
+    assert.equal(deriveSession(waiting(), media()).overlay.title, 'FoulFilterNet is starting');
+  });
+
+  it('says it plays by itself once ready', () => {
+    assert.match(deriveSession(waiting(), media()).overlay.detail, /plays as soon as/);
+  });
+
+  it('still offers Watch unfiltered', () => {
+    assert.equal(deriveSession(waiting(), media()).overlay.showUnfiltered, true);
+  });
+
+  it('shows the waiting badge, not the problem one', () => {
+    assert.deepEqual([deriveSession(waiting(), media()).badge.text, deriveSession(waiting(), media()).badge.color], ['…', BADGE_COLORS.preparing]);
+  });
+
+  it('keeps the calm overlay when play is pressed meanwhile', () => {
+    assert.equal(deriveSession(waiting(), media({ heldByUs: true, paused: false })).overlay.title, 'FoulFilterNet is starting');
+  });
+
+  it('forgets earlier failures when the start begins (the service was down because it was off)', () => {
+    const s = reduceSession(failTimes(watching(), ERROR_TOLERANCE), starting);
+    assert.deepEqual([s.lastError, s.consecutiveErrors], [null, 0]);
+  });
+
+  it('drops a heartbeat in flight when the start begins, so its refusal is ignored', () => {
+    const before = sent(watching());
+    const s = reduceSession(reduceSession(before, starting), {
+      type: 'heartbeat-reply',
+      generation: before.inflight.generation,
+      seq: before.inflight.seq,
+      result: { ok: false, error: { kind: 'unreachable' } },
+    });
+    assert.equal(s.consecutiveErrors, 0);
+  });
+
+  it('heartbeats at once when the service is ready', () => {
+    assert.equal(nextHeartbeatAt(reduceSession(waiting(), ready)), 0);
+  });
+
+  it('heartbeats at once even if one went out just before the start', () => {
+    const s = reduceSession(reduceSession(answered(watching(), view(), 1000), starting), ready);
+    assert.equal(nextHeartbeatAt(s), 0);
+  });
+
+  it('keeps Watch unfiltered across the start', () => {
+    const s = reduceSession(reduceSession(waiting(), { type: 'unfiltered' }), ready);
+    assert.equal(s.unfiltered, true);
+  });
+
+  it('keeps the snapshot across a navigation (it is about the service, not the video)', () => {
+    assert.notEqual(reduceSession(waiting(), onPage({ videoId: B, generation: 2 })).launcher, null);
+  });
+
+  it('does not wait once ready', () => {
+    assert.equal(isWaitingForLauncher(reduceSession(watching(), ready)), false);
+  });
+
+  it('does not wait after a crash: heartbeats meet the usual failure', () => {
+    assert.equal(shouldHeartbeat(reduceSession(watching(), crashed)), true);
+  });
+
+  it('does not wait when Doorman is unreachable (FoulFilterNet may run natively)', () => {
+    assert.equal(shouldHeartbeat(reduceSession(watching(), unreachable)), true);
+  });
+
+  it('does not wait with launcher control off', () => {
+    const s = run(loaded({ launcherEnabled: false }), onPage(), starting);
+    assert.equal(shouldHeartbeat(s), true);
+  });
+
+  it('does not wait when switched off: no overlay at all', () => {
+    const s = run(loaded({ enabled: false }), onPage(), starting);
+    assert.equal(deriveSession(s, media()).overlay.visible, false);
+  });
+
+  it('does not wait before the settings are loaded', () => {
+    assert.equal(isWaitingForLauncher(run(onPage(), starting)), false);
+  });
+
+  it('starts waiting when launcher control is turned on mid-start', () => {
+    const s = run(loaded({ launcherEnabled: false }), onPage(), starting, loaded());
+    assert.equal(isWaitingForLauncher(s), true);
+  });
+
+  it('keeps the usual starting overlay when not waiting on Doorman', () => {
+    assert.equal(deriveSession(watching(), media()).overlay.title, 'FoulFilter is starting');
   });
 });

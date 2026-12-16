@@ -32,6 +32,14 @@
 //   it out. Its click goes to `setEnabled` (toggle.js), and comes back as a
 //   settings change through chrome.storage like the popup's. Optional: the
 //   harness has no column under its player and passes none.
+// - Doorman (D04): the worker's snapshot of Doorman (`launcher`, from
+//   chrome.storage.local) is dispatched like the settings; session.js decides
+//   the wait. When a watch page opens (each generation) the worker is asked to
+//   read Doorman (`ff/launcher`), which turns an idle stop into Off before the
+//   first heartbeat's refusal can show; while waiting it is asked again every
+//   LAUNCHER_NUDGE_MS, which wakes a worker MV3 stopped mid-start and restarts
+//   its poll. Only while on with launcher control on, and only with a source:
+//   the harness passes none and so never asks.
 // - `sync()` is not re-entered: an event raised while applying (a fake
 //   element fires `pause` at once) runs one more pass afterwards.
 
@@ -40,12 +48,13 @@ import { createGateController } from './gate-controller.js';
 import { createOverlay } from './overlay.js';
 import { PLAYER_SELECTOR, watchPage } from './page.js';
 import { BELOW_SELECTOR } from './player-switch.js';
-import { badgeMessage, heartbeatMessage } from './protocol.js';
+import { badgeMessage, heartbeatMessage, launcherMessage } from './protocol.js';
 import {
   INITIAL_SESSION,
   deriveSession,
   heartbeatDue,
   heartbeatRequest,
+  isWaitingForLauncher,
   nextHeartbeatAt,
   reduceSession,
 } from './session.js';
@@ -97,6 +106,9 @@ export const GATE_EVENTS = Object.freeze([
  */
 export const SEEK_EVENT = 'seeking';
 
+/** While waiting for Doorman, the worker is asked to read it again this often, ms. */
+export const LAUNCHER_NUDGE_MS = 5000;
+
 /**
  * Start filtering the page.
  *
@@ -105,6 +117,8 @@ export const SEEK_EVENT = 'seeking';
  * @param {Window} options.window
  * @param {(message: Message) => Promise<Reply>} options.send  protocol.js's `createMessenger(...)`.
  * @param {SettingsSource} options.settings
+ * @param {{ load(): Promise<unknown>, subscribe(listener: (snapshot: unknown) => void): () => void }} [options.launcher]
+ *   Doorman's snapshot in chrome.storage.local (launcher.js's `createLauncherStore`); none in the harness.
  * @param {{ attach(video: object): AttachResult }} options.audio  audio-graph.js's `getPageAudio()`.
  * @param {typeof watchPage} [options.watchPage]
  * @param {typeof createOverlay} [options.createOverlay]
@@ -123,6 +137,7 @@ export function startContent({
   window,
   send,
   settings,
+  launcher,
   audio,
   watchPage: watch = watchPage,
   createOverlay: makeOverlay = createOverlay,
@@ -148,6 +163,10 @@ export function startContent({
   let timer = null;
   /** @type {number | null} */
   let timerAt = null;
+  /** @type {unknown} */
+  let nudgeTimer = null;
+  /** The generation the worker was last asked to read Doorman for. */
+  let askedGeneration = -1;
   let started = false;
   let stopped = false;
   let syncing = false;
@@ -368,6 +387,38 @@ export function startContent({
     }
 
     scheduleHeartbeat();
+    askLauncher();
+  }
+
+  /** Ask the worker to read Doorman: once per watched video, and on a timer while waiting. */
+  function askLauncher() {
+    if (!launcher) return;
+    const s = state;
+    const asking = s.settingsLoaded && s.settings.enabled && s.settings.launcherEnabled && s.page.phase === 'watching';
+    if (asking && s.generation !== askedGeneration) {
+      askedGeneration = s.generation;
+      sendLauncher();
+    }
+    const waiting = isWaitingForLauncher(s);
+    if (waiting && nudgeTimer === null) {
+      nudgeTimer = setTimeout(() => {
+        nudgeTimer = null;
+        if (stopped || !isWaitingForLauncher(state)) return;
+        sendLauncher();
+        sync();
+      }, LAUNCHER_NUDGE_MS);
+    } else if (!waiting && nudgeTimer !== null) {
+      clearTimeout(nudgeTimer);
+      nudgeTimer = null;
+    }
+  }
+
+  function sendLauncher() {
+    send(launcherMessage()).then((reply) => {
+      // A null snapshot is "launcher control off" or an answer a switch overtook: storage has the truth.
+      const snapshot = reply.ok ? /** @type {any} */ (reply).launcher : null;
+      if (snapshot) dispatch({ type: 'launcher', launcher: snapshot });
+    });
   }
 
   function scheduleHeartbeat() {
@@ -400,6 +451,8 @@ export function startContent({
 
   const unsubscribe = settings.subscribe((next) => dispatch({ type: 'settings', settings: next }));
   settings.load().then((loaded) => dispatch({ type: 'settings', settings: loaded }));
+  const unsubscribeLauncher = launcher?.subscribe((snapshot) => dispatch({ type: 'launcher', launcher: snapshot })) ?? (() => {});
+  launcher?.load().then((snapshot) => dispatch({ type: 'launcher', launcher: snapshot ?? null }));
 
   started = true;
   dispatch({ type: 'page', page: watcher.state });
@@ -437,8 +490,11 @@ export function startContent({
       unbind();
       watcher.stop();
       unsubscribe();
+      unsubscribeLauncher();
       if (timer !== null) clearTimeout(timer);
       timer = null;
+      if (nudgeTimer !== null) clearTimeout(nudgeTimer);
+      nudgeTimer = null;
       overlay.destroy();
       playerSwitch?.destroy();
     },

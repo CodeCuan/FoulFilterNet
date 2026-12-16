@@ -218,6 +218,8 @@ const view = (over = {}) => ({
  * @param {object} [options.attachError]  Make attach fail with this error.
  * @param {boolean} [options.playing]  The video is already playing at start.
  * @param {boolean} [options.settingsNeverLoad]  The settings store never answers.
+ * @param {object | null} [options.launcher]  Doorman's stored snapshot (D04); none (no source, as the harness) if undefined.
+ * @param {object | null} [options.launcherReply]  What the worker answers to ff/launcher.
  */
 async function start({
   href = url(A),
@@ -228,6 +230,8 @@ async function start({
   attachError = null,
   playing = false,
   settingsNeverLoad = false,
+  launcher,
+  launcherReply = null,
 } = {}) {
   const clock = new FakeClock();
   const document = new FakeDocument();
@@ -243,6 +247,7 @@ async function start({
   const pending = [];
   const send = (message) => {
     sent.push(message);
+    if (message.type === 'ff/launcher') return Promise.resolve({ ok: true, launcher: launcherReply });
     if (message.type !== 'ff/heartbeat') return Promise.resolve({ ok: true });
     if (manual) return new Promise((resolve) => pending.push({ message, resolve }));
     return Promise.resolve(server(message));
@@ -301,8 +306,21 @@ async function start({
     return enabled;
   };
 
+  let launcherListener = null;
+  const launcherSource =
+    launcher === undefined
+      ? undefined
+      : {
+          load: () => Promise.resolve(launcher),
+          subscribe: (listener) => {
+            launcherListener = listener;
+            return () => (launcherListener = null);
+          },
+        };
+
   const observers = fakeObservers();
   const app = startContent({
+    launcher: launcherSource,
     document,
     window,
     send,
@@ -362,6 +380,14 @@ async function start({
     /** Resolve the oldest pending heartbeat with `reply`. */
     async answer(reply) {
       pending.shift().resolve(reply);
+      await flush();
+    },
+    get launcherAsks() {
+      return sent.filter((m) => m.type === 'ff/launcher');
+    },
+    /** The worker storing a new Doorman snapshot, as chrome.storage.local reports it. */
+    async setLauncher(snapshot) {
+      launcherListener?.(snapshot);
       await flush();
     },
     /** Change the settings as chrome.storage would. */
@@ -1389,5 +1415,156 @@ describe('content app: before the settings are loaded', () => {
   it('does not show the switch', async () => {
     const h = await start({ settingsNeverLoad: true });
     assert.equal(h.switchModel.model.visible, false);
+  });
+});
+
+describe('content app: waiting for Doorman to start the service (D04)', () => {
+  const snapshot = (over = {}) => ({
+    reachable: true,
+    desired: 'on',
+    container: 'running',
+    ready: true,
+    detail: null,
+    idleStopAt: null,
+    error: null,
+    at: 1,
+    ...over,
+  });
+  const STARTING = snapshot({ container: 'starting', ready: false });
+  const READY = snapshot();
+  const down = () => ({ ok: false, error: { kind: 'unreachable' } });
+  const complete = () => ({ ok: true, view: view({ state: 'complete' }) });
+
+  it('sends no heartbeat while the service starts', async () => {
+    const h = await start({ launcher: STARTING });
+    await h.clock.advance(10_000);
+    assert.equal(h.heartbeats.length, 0);
+  });
+
+  it('holds the video meanwhile', async () => {
+    const h = await start({ launcher: STARTING, playing: true });
+    assert.deepEqual([h.app.gate.heldByUs, h.video.paused], [true, true]);
+  });
+
+  it('says the service is starting', async () => {
+    const h = await start({ launcher: STARTING });
+    assert.equal(h.overlay.title, 'FoulFilterNet is starting');
+  });
+
+  it('never turns that into a failure, however long the start', async () => {
+    const h = await start({ launcher: STARTING, server: down });
+    await h.clock.advance(60_000);
+    assert.equal(h.overlay.title, 'FoulFilterNet is starting');
+  });
+
+  it('shows the waiting badge', async () => {
+    const h = await start({ launcher: STARTING });
+    assert.equal(h.badge.text, '…');
+  });
+
+  it('heartbeats at once when the service is ready, without a reload', async () => {
+    const h = await start({ launcher: STARTING });
+    await h.setLauncher(READY);
+    await h.clock.advance(0);
+    assert.equal(h.heartbeats.length, 1);
+  });
+
+  it('plays the held video once ready and covered', async () => {
+    const h = await start({ launcher: STARTING, playing: true, server: complete });
+    await h.setLauncher(READY);
+    await h.clock.advance(0);
+    assert.equal(h.video.paused, false);
+  });
+
+  it('filters it then', async () => {
+    const h = await start({ launcher: STARTING, playing: true, server: complete });
+    await h.setLauncher(READY);
+    await h.clock.advance(100);
+    assert.equal(h.app.censor.mode, 'filter');
+  });
+
+  it('drops a failure shown before the start began (switched on with the service down)', async () => {
+    const h = await start({ launcher: null, server: down });
+    await h.clock.advance(5000);
+    const before = h.overlay.title;
+    await h.setLauncher(STARTING);
+    assert.deepEqual([before, h.overlay.title], ['FoulFilterNet is not reachable', 'FoulFilterNet is starting']);
+  });
+
+  it('asks the worker to read Doorman when a watch page opens', async () => {
+    const h = await start({ launcher: READY });
+    assert.equal(h.launcherAsks.length, 1);
+  });
+
+  it('asks again for the next video', async () => {
+    const h = await start({ launcher: READY });
+    await h.navigate(url(B));
+    assert.equal(h.launcherAsks.length, 2);
+  });
+
+  it('does not ask again within one video', async () => {
+    const h = await start({ launcher: READY });
+    await h.clock.advance(30_000);
+    assert.equal(h.launcherAsks.length, 1);
+  });
+
+  it('asks nothing on a page that is not a watch page', async () => {
+    const h = await start({ launcher: READY, href: HOME });
+    assert.equal(h.launcherAsks.length, 0);
+  });
+
+  it('nudges the worker every 5 s while waiting (it may have been stopped mid-start)', async () => {
+    const h = await start({ launcher: STARTING });
+    await h.clock.advance(10_000);
+    assert.equal(h.launcherAsks.length, 3);
+  });
+
+  it('stops nudging once ready', async () => {
+    const h = await start({ launcher: STARTING });
+    await h.setLauncher(READY);
+    await h.clock.advance(20_000);
+    assert.equal(h.launcherAsks.length, 1);
+  });
+
+  it('follows the snapshot in the worker\'s answer', async () => {
+    const h = await start({ launcher: READY, launcherReply: STARTING });
+    await h.clock.advance(5000);
+    assert.equal(h.overlay.title, 'FoulFilterNet is starting');
+  });
+
+  it('keeps what it knows when the answer has no snapshot', async () => {
+    const h = await start({ launcher: STARTING, launcherReply: null });
+    await h.clock.advance(5000);
+    assert.equal(h.app.state.launcher.container, 'starting');
+  });
+
+  it('asks nothing of Doorman while switched off', async () => {
+    const h = await start({ launcher: READY, settings: { enabled: false } });
+    await h.clock.advance(10_000);
+    assert.equal(h.launcherAsks.length, 0);
+  });
+
+  it('asks nothing of Doorman with launcher control off', async () => {
+    const h = await start({ launcher: STARTING, settings: { launcherEnabled: false } });
+    await h.clock.advance(10_000);
+    assert.equal(h.launcherAsks.length, 0);
+  });
+
+  it('heartbeats as before with launcher control off', async () => {
+    const h = await start({ launcher: STARTING, settings: { launcherEnabled: false } });
+    await h.clock.advance(0);
+    assert.equal(h.heartbeats.length, 1);
+  });
+
+  it('asks nothing without a launcher source (the harness)', async () => {
+    const h = await start();
+    assert.equal(h.launcherAsks.length, 0);
+  });
+
+  it('stops nudging once stopped', async () => {
+    const h = await start({ launcher: STARTING });
+    h.app.stop();
+    await h.clock.advance(20_000);
+    assert.equal(h.launcherAsks.length, 1);
   });
 });

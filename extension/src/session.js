@@ -33,6 +33,7 @@
 //   {type: 'heartbeat-reply', generation, seq, result}   its reply (a protocol Reply)
 //   {type: 'tick', at}                           time passes: expires a lost heartbeat
 //   {type: 'seek'}                               the element started seeking
+//   {type: 'launcher', launcher}                 Doorman's snapshot (D04), or null
 //
 // Decided (W15):
 // - A new generation, or leaving `watching`, forgets the video: view, hits,
@@ -100,6 +101,24 @@
 // - `toggle`: the under-player switch, shown on a watch page once the
 //   settings are known.
 //
+// Decided (D04, Doorman starting the service):
+// - `launcher` is what the service worker last stored about Doorman
+//   (launcher.js). While the switch is on, launcher control is on, and
+//   Doorman says the service is starting, the page waits: no heartbeats (the
+//   service would only refuse the connection, and three refusals are the
+//   failure overlay), and the gate holds with its existing `starting` reason
+//   - the same hold, pause and mute as before a Watch Session's first answer,
+//   not a second gate. The overlay keeps the `starting` shape but says the
+//   service is starting and will play by itself; badge `…`, not `!`.
+// - The overlay rather than the under-player switch carries this: the hold
+//   already shows it, in the player, where the paused video is; the switch
+//   stays a plain On/Off that means what the user set.
+// - Entering the wait forgets the failures and the heartbeat in flight (the
+//   service was down because it was off). Leaving it (ready, a crash, an
+//   unreachable Doorman) does the same and heartbeats at once, so filtering
+//   starts without a reload. "Watch unfiltered" survives both.
+// - The snapshot is about the service, so a navigation keeps it.
+//
 // Decided (W17, time to first play):
 // - A seek makes the next heartbeat due at once (or as soon as the one in
 //   flight is answered), so the server picks its next window from the new
@@ -125,6 +144,7 @@ import {
   gateOverlay,
   mediaAhead,
 } from './gate.js';
+import { launcherHolds } from './launcher.js';
 import { INITIAL_PAGE_STATE, isFilterable } from './page-state.js';
 import { DEFAULT_SETTINGS, normaliseSettings } from './settings.js';
 import { OFF_COLOR, OFF_TITLE } from './toggle.js';
@@ -163,6 +183,7 @@ import { OFF_COLOR, OFF_TITLE } from './toggle.js';
  * @property {number | null} lastSentAt
  * @property {number} lastPosition
  * @property {boolean} seekPending
+ * @property {import('./launcher.js').LauncherSnapshot | null} launcher  What Doorman last said (D04).
  *
  * @typedef {object} Media  What the element and the gate controller say now.
  * @property {number} position  `video.currentTime`.
@@ -268,6 +289,16 @@ export const INITIAL_SESSION = Object.freeze({
   settingsLoaded: false,
   audio: AUDIO_DETACHED,
   nextSeq: 1,
+  launcher: null,
+});
+
+/** What entering or leaving the wait for Doorman forgets (see "Decided (D04)"). */
+const AFTER_WAIT = Object.freeze({
+  inflight: null,
+  lastError: null,
+  consecutiveErrors: 0,
+  lastSentAt: null,
+  seekPending: false,
 });
 
 /**
@@ -305,6 +336,17 @@ function isFiniteNumber(value) {
  * @returns {SessionState}
  */
 export function reduceSession(state, event) {
+  const next = reduceEvent(state, event);
+  if (next === state || isWaitingForLauncher(next) === isWaitingForLauncher(state)) return next;
+  return with_(next, AFTER_WAIT);
+}
+
+/**
+ * @param {SessionState} state
+ * @param {unknown} event
+ * @returns {SessionState}
+ */
+function reduceEvent(state, event) {
   if (!isObject(event)) return state;
   switch (event.type) {
     case 'page':
@@ -325,6 +367,8 @@ export function reduceSession(state, event) {
       return onTick(state, event.at);
     case 'seek':
       return state.page.phase === 'watching' ? with_(state, { seekPending: true }) : state;
+    case 'launcher':
+      return event.launcher === null || isObject(event.launcher) ? with_(state, { launcher: event.launcher }) : state;
     default:
       return state;
   }
@@ -448,12 +492,22 @@ function onTick(state, at) {
 // ---------------------------------------------------------------- heartbeat
 
 /**
+ * Whether the page is waiting for Doorman to start the service (D04).
+ *
+ * @param {SessionState} state
+ */
+export function isWaitingForLauncher(state) {
+  return state.settingsLoaded && launcherHolds(state.settings, state.launcher);
+}
+
+/**
  * Whether heartbeats should be flowing at all.
  *
  * @param {SessionState} state
  */
 export function shouldHeartbeat(state) {
   return (
+    !isWaitingForLauncher(state) &&
     state.settingsLoaded &&
     state.settings.enabled &&
     state.page.phase === 'watching' &&
@@ -638,6 +692,15 @@ const SUSPENDED_OVERLAY = Object.freeze({
   showEnable: true,
 });
 
+/** @type {Readonly<OverlayModel>} */
+const LAUNCHER_OVERLAY = Object.freeze({
+  visible: true,
+  title: 'FoulFilterNet is starting',
+  detail: 'Doorman is starting it; the first start takes about 20 seconds. The video plays as soon as it is ready.',
+  percent: null,
+  showUnfiltered: true,
+});
+
 /** Gate reasons that are a problem rather than a wait. */
 const PROBLEM_REASONS = Object.freeze(['error', 'failed', 'unsupported', 'not-keeping-up', 'audio-suspended']);
 
@@ -702,6 +765,7 @@ export function deriveSession(state, media) {
   if (!state.settings.enabled || !state.settingsLoaded) overlay = HIDDEN_OVERLAY;
   else if (miniplayer) overlay = MINIPLAYER_OVERLAY;
   else if (suspended) overlay = SUSPENDED_OVERLAY;
+  else if (gate.action === 'hold' && isWaitingForLauncher(state) && input.error === null) overlay = LAUNCHER_OVERLAY;
   else overlay = gateOverlay(input, /** @type {GateDecision} */ (gate));
 
   return {

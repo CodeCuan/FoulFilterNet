@@ -11,6 +11,7 @@
 
 import { getPageAudio } from './audio-graph.js';
 import { startContent } from './content-app.js';
+import { createLauncherStore } from './launcher.js';
 import { createPlayerSwitch } from './player-switch.js';
 import { createMessenger } from './protocol.js';
 import { createSettingsStore } from './settings.js';
@@ -32,6 +33,8 @@ const app = startContent({
   window,
   send: createMessenger((message) => chrome.runtime.sendMessage(message)),
   settings,
+  // D04: Doorman's state as the worker stores it, so the page waits calmly while the service starts.
+  launcher: createLauncherStore({ area: chrome.storage.local, onChanged: chrome.storage.onChanged }),
   createPlayerSwitch,
   setEnabled: createToggle({ store: settings }).set,
   audio: getPageAudio(),
