@@ -10,6 +10,7 @@ Porting FoulFilter (Python / FastAPI) to .NET 10.
 | [03-parallelisation-review.md](03-parallelisation-review.md) | Which tasks can run concurrently |
 | [04-web-video-plan.md](04-web-video-plan.md) | Filtering YouTube playback live via a Chrome extension: the design, and the task breakdown W00–W19 |
 | [05-crosstalk-plan.md](05-crosstalk-plan.md) | Hearing a swear spoken under another voice: the Priority Word Pass, its evidence, and the task breakdown X01–X04 |
+| [06-doorman-plan.md](06-doorman-plan.md) | The on/off toggle, the GPU container, and Doorman, the always-on launcher that starts and stops it: tasks D01–D05 |
 | [web-video-checklist.md](web-video-checklist.md) | Web video end to end: the dev harness (how to run it, its recorded results) and the manual checklist for stock Chrome on real YouTube |
 | [../extension/README.md](../extension/README.md) | The Chrome extension: module layout, the rules it follows, loading it unpacked, and its tests |
 | [native-crash-trace.md](native-crash-trace.md) | Catching the `0xC0000409` fast-fail out of whisper.cpp: the trace, the launch profile, and how to read what it leaves |

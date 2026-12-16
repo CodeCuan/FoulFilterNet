@@ -151,6 +151,19 @@ running from a worktree.
 |---|---|---|---|---|---|
 | B01 | `foulfilter-books`: censor a folder of EPUBs | ✅ | `task/B01-epub-filter` | the commit carrying this row | New `Books` + `Books.Tests` projects (added to the slnx at the user's request). `TextMatcher` matches prose, `MarkupCensor` edits (X)HTML/XML, `EpubFilter` rewrites the zip, `BookFolderRunner` runs a folder and writes `near-misses.txt`. Domain gained `Tokenizer.TokenSpans`, Pipeline `DataLocations.PartialWordsPath`. **Traps it handles:** curly apostrophes (the tokenizer splits on them, so they are straightened, then quote marks trimmed and `'s` falls back to the stem); drop caps split by inline tags; entities; soft hyphens; files named `.epub` that are really RAR archives; DRM-encrypted chapters are refused rather than passed through looking censored. **Scanned, not parsed:** XML parsing rejects HTML entities, and reserializing reformats markup. **Measured** on the eight Dungeon Crawler Carl books: 3307 masks, 78 distinct near misses; an independent Python scan found 0 exact list words and 0 occurrences of the partial word left in the visible text, 0 tag changes, and only censorable entries differing. **Rejected:** masking every word containing a listed word: the near-miss report shows `cockpit` and `cockroach` would go, hence the opt-in Partial Word file. **Not covered:** text in images and in `alt`/`title` attributes. Tests 3747 passing, 43 skipped (+46). **`dotnet test` reports "Zero tests ran" (exit 5) in the session that did this, on an untouched `main` too; cause not found.** The counts come from running each test project's `.exe` directly. |
 
+## Toggle, container and Doorman tasks (docs/06-doorman-plan.md)
+
+Doorman is its own repository at `F:\SourceCode\Doorman`; its rows are kept here
+so the whole feature reads in one place.
+
+| Task | Description | Status | Branch | Commit | Notes |
+|---|---|---|---|---|---|
+| D01 | Extension on/off toggle, quiet when off | — | | | |
+| D02 | FoulFilterNet container (GPU) + `/activity` | — | | | |
+| D03 | Doorman: launcher service and image | — | | | Lives in the Doorman repo |
+| D04 | Extension toggle drives Doorman | — | | | |
+| D05 | Start with Windows, end to end | — | | | |
+
 ## Completed outside the ledger
 
 | What | Commit | Notes |
