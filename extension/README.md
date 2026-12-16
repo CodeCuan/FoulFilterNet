@@ -99,7 +99,7 @@ extension's Details page if you care.
 | `src/background.js` | adapter | Service worker: `runtime.onMessage` → relay (including `ff/badge`, applied to the sender's tab through `chrome.action`); the switch's changes (and the stored state at startup) → `applyToggle` |
 | `src/toggle.js` | pure + store | The on/off switch: `createToggle({store})` (`load`, `set`, `subscribe` to moves only), what a switch and the popup say (`switchView`, `popupStatus`), the global `OFF` badge, and `applyToggle`, the worker's one reaction (D04's hook) |
 | `popup.html`, `src/popup.js` | adapter | Toolbar popup: the switch, one line of status (the active tab's toolbar title when on), a link to the options |
-| `src/player-switch.js` | adapter (injected document) | The switch under the player: first child of `ytd-watch-flexy #below`, right-aligned, closed shadow root, YouTube's `--yt-spec-*` colours; put back on each sync if YouTube removed it; removes a stale copy left by an earlier content script |
+| `src/player-switch.js` | adapter (injected document) | The switch under the player: first child of `ytd-watch-flexy #below`, absolutely placed at the right of the title row (the title gets end padding as wide as the switch, so nothing moves down), closed shadow root, YouTube's `--yt-spec-*` colours; put back on each sync if YouTube removed it; removes a stale copy left by an earlier content script |
 | `options.html`, `src/options.js` | adapter | Options page and "Test connection" |
 | `src/content-loader.js` | adapter (classic) | Content script: loads `src/content.js` as a module |
 | `src/content.js` | adapter (module) | Content script entry point: hands the real browser to `content-app.js`; `localStorage.ffDebug = '1'` on YouTube logs every session event |

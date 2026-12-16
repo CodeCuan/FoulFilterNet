@@ -4,12 +4,15 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { BELOW_SELECTOR, SWITCH_HOST_ID, createPlayerSwitch } from '../src/player-switch.js';
+import { BELOW_SELECTOR, SWITCH_HOST_ID, TITLE_SELECTOR, createPlayerSwitch } from '../src/player-switch.js';
 
 class FakeStyle {
   values = new Map();
   setProperty(name, value, priority) {
     this.values.set(name, { value, priority });
+  }
+  removeProperty(name) {
+    this.values.delete(name);
   }
   get(name) {
     return this.values.get(name)?.value;
@@ -57,6 +60,8 @@ class FakeElement extends FakeNode {
   attributes = new Map();
   shadow = null;
   shadowMode = null;
+  /** Selectors this element answers to in querySelector. */
+  selectors = [];
 
   constructor(tagName) {
     super();
@@ -72,6 +77,9 @@ class FakeElement extends FakeNode {
     this.shadowMode = mode;
     this.shadow = new FakeNode();
     return this.shadow;
+  }
+  querySelector(selector) {
+    return [...this.walk()].find((e) => e.selectors.includes(selector)) ?? null;
   }
   remove() {
     if (!this.parentNode) return;
@@ -98,7 +106,12 @@ function setup() {
   const document = new FakeDocument();
   const below = new FakeElement('div');
   below.id = 'below';
-  below.append(new FakeElement('ytd-watch-metadata'));
+  const metadata = new FakeElement('ytd-watch-metadata');
+  const title = new FakeElement('div');
+  title.id = 'title';
+  title.selectors = [TITLE_SELECTOR];
+  metadata.append(title);
+  below.append(metadata);
   document.body.append(below);
   const toggles = [];
   const sw = createPlayerSwitch({ document, onToggle: (enabled) => toggles.push(enabled) });
@@ -109,7 +122,7 @@ function setup() {
     button().dispatchEvent(event);
     return event;
   };
-  return { document, below, toggles, sw, inside, button, click };
+  return { document, below, title, toggles, sw, inside, button, click };
 }
 
 describe('player switch: placement', () => {
@@ -125,11 +138,6 @@ describe('player switch: placement', () => {
     const s = setup();
     s.sw.render(ON, s.below);
     assert.equal(s.below.firstChild, s.sw.host);
-  });
-
-  it('sits at the right', () => {
-    const s = setup();
-    assert.equal(s.sw.host.style.get('justify-content'), 'flex-end');
   });
 
   it('has a findable id', () => {
@@ -190,6 +198,68 @@ describe('player switch: placement', () => {
     const s = setup();
     s.sw.render(ON, s.below);
     assert.equal(s.sw.host.style.get('display'), 'flex');
+  });
+});
+
+describe('player switch: sharing the title row', () => {
+  const RESERVE = 'padding-inline-end';
+
+  it('is taken out of the flow, so nothing under the player moves down', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.equal(s.sw.host.style.get('position'), 'absolute');
+  });
+
+  it('sits at the top of the column, level with the title', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.deepEqual([s.sw.host.style.get('top'), s.sw.host.style.get('right')], ['0', '0']);
+  });
+
+  it('is as tall as a line of the title, so it centres on it', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.equal(s.sw.host.style.get('height'), '28px');
+  });
+
+  it('finds the title inside the watch metadata', () => {
+    assert.equal(TITLE_SELECTOR, 'ytd-watch-metadata #title');
+  });
+
+  it('keeps the title clear of it while shown', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.ok(parseInt(s.title.style.get(RESERVE), 10) > 0);
+  });
+
+  it('gives the title its room back while hidden', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    s.sw.render(HIDDEN, s.below);
+    assert.equal(s.title.style.get(RESERVE), undefined);
+  });
+
+  it('gives the title its room back when it leaves the page', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    s.sw.render(ON, null);
+    assert.equal(s.title.style.get(RESERVE), undefined);
+  });
+
+  it('gives the title its room back when destroyed', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    s.sw.destroy();
+    assert.equal(s.title.style.get(RESERVE), undefined);
+  });
+
+  it('keeps a title YouTube rendered late clear of it', () => {
+    const s = setup();
+    s.title.remove();
+    s.sw.render(ON, s.below);
+    s.below.children[1].append(s.title);
+    s.sw.render(ON, s.below);
+    assert.ok(parseInt(s.title.style.get(RESERVE), 10) > 0);
   });
 });
 
