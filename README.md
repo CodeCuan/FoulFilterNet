@@ -220,6 +220,11 @@ commit a `.env`):
 | `FOULFILTER_DEVICE` | `Cuda` | | `Transcription__Device`; `Cuda` so a container without the GPU fails rather than run five times slower |
 | `FOULFILTER_PORT` | `8000` | | the host port on 127.0.0.1 |
 
+One trap: a program started from a packaged (MSIX) Windows app - an IDE or
+agent installed from the Store, say - may see a virtualized
+`%LOCALAPPDATA%\FoulFilterNet` that Docker does not. The container always
+mounts the real folder, the one an ordinary terminal sees.
+
 Compose sets `Storage__DataDirectory=/data`, `Transcription__ModelDirectory=/models`
 and the yt-dlp and Deno paths; any other configuration key can be added under
 `environment:` with its `Section__Key` name.
