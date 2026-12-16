@@ -1,0 +1,67 @@
+# FoulFilterNet's Web host in a container with the GPU, so a launcher (Doorman,
+# a separate repository) can switch it on and off. See README "Running in
+# Docker". Needs Docker Desktop's WSL 2 engine on Windows (GPU access) and a
+# driver whose CUDA is 13.0 or later.
+#
+# Settings are compose variables with defaults below; put overrides in a .env
+# beside this file (see .env.example). Never commit a .env.
+name: foulfilternet
+
+services:
+  foulfilternet:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: foulfilternet:latest
+    # Doorman finds it by this name.
+    container_name: foulfilternet
+
+    # Doorman starts and stops it. It must not come up on its own when Docker
+    # Desktop starts, or the model would sit in GPU memory unasked.
+    restart: "no"
+
+    # The host's loopback only. AllowedHosts stays localhost-only: a browser on
+    # localhost:8000 sends Host: localhost:8000, which passes.
+    ports:
+      - "127.0.0.1:${FOULFILTER_PORT:-8000}:8000"
+
+    volumes:
+      # The GGML weights, read-only: the model directory is never written to
+      # when the configured model is already there.
+      - type: bind
+        source: ${FOULFILTER_MODELS:-F:/SourceCode/FoulFilterNet/models}
+        target: /models
+        read_only: true
+      # The per-user data directory the native app uses too: bad_words.txt,
+      # priority_words.txt, transcripts/ (shared cache with native runs),
+      # uploads/, outputs/, scratch/.
+      - type: bind
+        source: ${FOULFILTER_DATA:-${LOCALAPPDATA:-.}/FoulFilterNet}
+        target: /data
+
+    environment:
+      Storage__DataDirectory: /data
+      Transcription__ModelDirectory: /models
+      Transcription__Model: ${FOULFILTER_MODEL:-large-v3-turbo}
+      # Cuda, not Auto: a container that silently fell back to the CPU would be
+      # ~5x slower and look healthy. Failing loudly is the point.
+      Transcription__Device: ${FOULFILTER_DEVICE:-Cuda}
+      Sources__YtDlpPath: /usr/local/bin/yt-dlp
+      Sources__DenoPath: /usr/local/bin/deno
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+    networks:
+      - foulfilter
+
+# A fixed name, so Doorman's own compose project can join it as external and
+# reach this service at http://foulfilternet:8000 (with Host: localhost).
+networks:
+  foulfilter:
+    name: foulfilter

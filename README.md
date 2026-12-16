@@ -171,6 +171,66 @@ transcript cache `transcripts/`. On startup Web empties `uploads/` and
 `GET /health` answers `{"status":"ok"}`; `GET /config` shows the model, whether
 Smart Cut is really in use, and whether web video is available.
 
+`GET /activity` answers `{"lastRequestUtc": "...Z", "busy": false}` for a
+launcher deciding whether the service is idle (docs/06-doorman-plan.md).
+`lastRequestUtc` is the last request other than `/health` and `/activity`
+themselves - startup until there is one - so polling never keeps the service
+alive. `busy` is true while a job is queued or running, or a Watch Session is
+still working (fetching, preparing or transcribing, and heartbeated within its
+two-minute idle timeout); a complete session that is merely retained does not
+count. The field names are camelCase, unlike the rest of the API, because that
+is the launcher's contract.
+
+## Running in Docker
+
+The same Web host runs in a Linux container with the GPU, so a launcher
+(Doorman) can start it when you want to watch something and stop it - freeing
+the GPU memory the model holds - when you do not. Running natively, as above,
+still works and needs none of this; the two share the data directory, so the
+transcript cache is common to both. Do not run both at once: they want the
+same port.
+
+Prerequisites on Windows: Docker Desktop **with the WSL 2 based engine** (the
+Hyper-V engine cannot reach the GPU, and asks before sharing each folder), and
+an NVIDIA driver whose CUDA is 13.0 or later (`nvidia-smi` reports it).
+
+```powershell
+docker compose build        # the image: foulfilternet:latest
+docker compose up -d        # creates and starts the container "foulfilternet"
+curl http://localhost:8000/health
+docker compose stop         # frees the GPU; the container stays for next time
+docker compose start
+```
+
+The container is created with `restart: "no"`: it never starts by itself when
+Docker Desktop does. It listens on 0.0.0.0:8000 inside and is published on
+**127.0.0.1:8000** only; `AllowedHosts` stays localhost-only, which a browser
+on `localhost:8000` satisfies. Another container on the `foulfilter` network
+reaches it at `http://foulfilternet:8000` with a `Host: localhost` header.
+
+Nothing large or personal is in the image. Two bind mounts, both compose
+variables with defaults (copy `.env.example` to `.env` to change them; never
+commit a `.env`):
+
+| Variable | Default | Mounted at | Holds |
+|---|---|---|---|
+| `FOULFILTER_MODELS` | `F:/SourceCode/FoulFilterNet/models` | `/models`, read-only | the `ggml-*.bin` weights |
+| `FOULFILTER_DATA` | `%LOCALAPPDATA%/FoulFilterNet` | `/data` | `bad_words.txt`, `priority_words.txt`, `transcripts/`, `uploads/`, `outputs/`, `scratch/` |
+| `FOULFILTER_MODEL` | `large-v3-turbo` | | `Transcription__Model` |
+| `FOULFILTER_DEVICE` | `Cuda` | | `Transcription__Device`; `Cuda` so a container without the GPU fails rather than run five times slower |
+| `FOULFILTER_PORT` | `8000` | | the host port on 127.0.0.1 |
+
+Compose sets `Storage__DataDirectory=/data`, `Transcription__ModelDirectory=/models`
+and the yt-dlp and Deno paths; any other configuration key can be added under
+`environment:` with its `Section__Key` name.
+
+The image is `nvidia/cuda:13.0.3-runtime-ubuntu24.04` (Whisper.net's CUDA
+library is built with CUDA 13.0 and needs `libcudart.so.13` and
+`libcublas.so.13`) with the .NET 10 ASP.NET runtime, Ubuntu's FFmpeg, and the
+latest yt-dlp and Deno at build time. **Updating yt-dlp is a rebuild**:
+`docker compose build --no-cache`, then `docker compose up -d` to replace the
+container.
+
 ## Watching web video
 
 The same service can filter a **YouTube video as it plays**, instead of editing

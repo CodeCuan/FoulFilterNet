@@ -1,0 +1,39 @@
+# Only src/ and the two root build files are copied into the image. Keep the
+# rest out of the build context - above all the weights, data and secrets.
+
+# Model weights (1.6 GB and up) and runtime data
+models/
+**/models/
+data/
+dumps/
+**/*.bin
+**/*.gguf
+**/*.ggml
+crash-trace.log
+
+# Secrets: never send an environment file to the daemon
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.env
+
+# Build output
+**/bin/
+**/obj/
+artifacts/
+publish/
+TestResults/
+
+# Tooling, agent worktrees, VCS
+.claude/
+.git/
+.github/
+.vs/
+.vscode/
+.idea/
+
+# Not needed to build the service
+tests/
+docs/
+extension/
