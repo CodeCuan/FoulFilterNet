@@ -257,6 +257,13 @@ video cannot be filtered** (hold it and offer to watch unfiltered, which is V1's
 only answer), and a **timing offset** of ±500 ms for a viewer whose output
 latency needs it.
 
+**Switching it off.** A switch under the YouTube player (bottom right) and the
+same switch in the toolbar popup turn filtering on and off; they stay in step.
+Off, the extension leaves FoulFilterNet alone entirely — no calls, no overlay,
+no held playback, the video's sound untouched — so it is quiet when the service
+is not running. Switching it on again filters the current video without a
+reload.
+
 The toolbar badge says what the extension is doing on that tab: `✓` filtering,
 `…` preparing, `AD` standing aside for an ad, `MUTE` the miniplayer muted, `OFF`
 disabled or watching unfiltered, `!` something is wrong; its tooltip says more.

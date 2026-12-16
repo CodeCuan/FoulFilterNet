@@ -9,6 +9,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { SEEK_EVENT, startContent } from '../src/content-app.js';
 import { PLAYER_SELECTOR, VIDEO_SELECTOR } from '../src/page.js';
+import { BELOW_SELECTOR } from '../src/player-switch.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { FAST_HEARTBEAT_MS, HEARTBEAT_MS, SETTLED_HEARTBEAT_MS } from '../src/session.js';
 
@@ -216,6 +217,7 @@ const view = (over = {}) => ({
  * @param {string} [options.resumeTo]  The context state resume() reaches.
  * @param {object} [options.attachError]  Make attach fail with this error.
  * @param {boolean} [options.playing]  The video is already playing at start.
+ * @param {boolean} [options.settingsNeverLoad]  The settings store never answers.
  */
 async function start({
   href = url(A),
@@ -225,6 +227,7 @@ async function start({
   resumeTo = 'running',
   attachError = null,
   playing = false,
+  settingsNeverLoad = false,
 } = {}) {
   const clock = new FakeClock();
   const document = new FakeDocument();
@@ -248,7 +251,7 @@ async function start({
   let settingsListener = null;
   let currentSettings = { ...DEFAULT_SETTINGS, ...settings };
   const settingsSource = {
-    load: async () => currentSettings,
+    load: () => (settingsNeverLoad ? new Promise(() => {}) : Promise.resolve(currentSettings)),
     subscribe: (listener) => {
       settingsListener = listener;
       return () => (settingsListener = null);
@@ -281,6 +284,23 @@ async function start({
     };
   };
 
+  const switchRenders = [];
+  let switchCallbacks = null;
+  const createPlayerSwitch = (options) => {
+    switchCallbacks = options;
+    return {
+      render: (model, where) => switchRenders.push({ model, where }),
+      destroy: () => switchRenders.push({ destroyed: true }),
+    };
+  };
+  const below = { isConnected: true };
+  document.elements.set(BELOW_SELECTOR, below);
+  const saved = [];
+  const setEnabled = async (enabled) => {
+    saved.push(enabled);
+    return enabled;
+  };
+
   const observers = fakeObservers();
   const app = startContent({
     document,
@@ -289,6 +309,8 @@ async function start({
     settings: settingsSource,
     audio,
     createOverlay,
+    createPlayerSwitch,
+    setEnabled,
     MutationObserver: observers.FakeObserver,
     now: () => clock.now,
     setTimeout: clock.setTimeout,
@@ -310,6 +332,15 @@ async function start({
     graphs,
     attaches,
     renders,
+    switchRenders,
+    below,
+    saved,
+    get switchModel() {
+      return switchRenders.filter((r) => r.model).at(-1);
+    },
+    get switchCallbacks() {
+      return switchCallbacks;
+    },
     get graph() {
       return graphs.at(-1);
     },
@@ -1218,5 +1249,145 @@ describe('content app: fast heartbeats while starting up (W17)', () => {
     const h = await start({ server: () => ({ ok: false, error: { kind: 'unreachable' } }) });
     await h.clock.advance(1000);
     assert.equal(h.heartbeats.length, 2);
+  });
+});
+
+describe('content app: the on/off toggle (D01)', () => {
+  const down = () => ({ ok: false, error: { kind: 'unreachable' } });
+  const others = (h) => h.sent.filter((m) => m.type !== 'ff/badge');
+
+  it('shows the switch under the player', async () => {
+    const h = await start();
+    assert.equal(h.switchModel.where, h.below);
+  });
+
+  it('shows the switch on', async () => {
+    const h = await start();
+    assert.deepEqual(h.switchModel.model, { visible: true, enabled: true });
+  });
+
+  it('shows the switch off when disabled', async () => {
+    const h = await start({ settings: { enabled: false } });
+    assert.equal(h.switchModel.model.enabled, false);
+  });
+
+  it('follows a change made in the popup', async () => {
+    const h = await start();
+    await h.setSettings({ enabled: false });
+    assert.equal(h.switchModel.model.enabled, false);
+  });
+
+  it('saves the switch\'s click', async () => {
+    const h = await start();
+    h.switchCallbacks.onToggle(false);
+    await flush();
+    assert.deepEqual(h.saved, [false]);
+  });
+
+  it('takes the switch out when stopped', async () => {
+    const h = await start();
+    h.app.stop();
+    assert.deepEqual(h.switchRenders.at(-1), { destroyed: true });
+  });
+
+  it('sends the service nothing while off', async () => {
+    const h = await start({ settings: { enabled: false }, playing: true });
+    h.video.fire(SEEK_EVENT);
+    await h.clock.advance(60_000);
+    assert.deepEqual(others(h), []);
+  });
+
+  it('stops calling the service when turned off', async () => {
+    const h = await start({ server: down });
+    await h.clock.advance(2000);
+    await h.setSettings({ enabled: false });
+    const at = h.heartbeats.length;
+    await h.clock.advance(60_000);
+    assert.equal(h.heartbeats.length, at);
+  });
+
+  it('drops a failure overlay when turned off with the service down', async () => {
+    const h = await start({ server: down });
+    await h.clock.advance(5000);
+    const wasShown = h.overlay.visible;
+    await h.setSettings({ enabled: false });
+    assert.deepEqual([wasShown, h.overlay.visible], [true, false]);
+  });
+
+  it('plays on when turned off with the service down', async () => {
+    const h = await start({ server: down, playing: true });
+    await h.clock.advance(5000);
+    await h.setSettings({ enabled: false });
+    assert.equal(h.video.paused, false);
+  });
+
+  it('never pauses a playing video when starting off', async () => {
+    const h = await start({ settings: { enabled: false }, playing: true });
+    await h.clock.advance(1000);
+    assert.equal(h.video.pauses, 0);
+  });
+
+  it('opens the sound when turned off mid-video', async () => {
+    const h = await start({ server: () => ({ ok: true, view: view({ state: 'complete' }) }) });
+    await h.clock.advance(0);
+    await h.play();
+    await h.setSettings({ enabled: false });
+    assert.deepEqual(h.graph.last, ['open']);
+  });
+
+  it('heartbeats again at once when turned back on', async () => {
+    const h = await start({ settings: { enabled: false } });
+    await h.setSettings({ enabled: true });
+    await h.clock.advance(0);
+    assert.equal(h.heartbeats.length, 1);
+  });
+
+  it('attaches the audio of a playing video when turned on', async () => {
+    const h = await start({ settings: { enabled: false }, playing: true });
+    await h.setSettings({ enabled: true });
+    assert.equal(h.attaches.length, 1);
+  });
+
+  it('filters the current video when turned back on', async () => {
+    const h = await start({ settings: { enabled: false }, server: () => ({ ok: true, view: view({ state: 'complete' }) }) });
+    await h.play();
+    await h.setSettings({ enabled: true });
+    await h.clock.advance(100);
+    assert.equal(h.app.censor.mode, 'filter');
+  });
+
+  it('says OFF on the badge when turned off', async () => {
+    const h = await start();
+    await h.setSettings({ enabled: false });
+    assert.equal(h.badge.text, 'OFF');
+  });
+});
+
+describe('content app: before the settings are loaded', () => {
+  it('sends no heartbeat', async () => {
+    const h = await start({ settingsNeverLoad: true });
+    await h.clock.advance(5000);
+    assert.equal(h.heartbeats.length, 0);
+  });
+
+  it('does not pause a playing video', async () => {
+    const h = await start({ settingsNeverLoad: true, playing: true });
+    assert.equal(h.video.pauses, 0);
+  });
+
+  it('does not attach the audio', async () => {
+    const h = await start({ settingsNeverLoad: true, playing: true });
+    await h.play();
+    assert.equal(h.attaches.length, 0);
+  });
+
+  it('shows no overlay', async () => {
+    const h = await start({ settingsNeverLoad: true, playing: true });
+    assert.equal(h.overlay.visible, false);
+  });
+
+  it('does not show the switch', async () => {
+    const h = await start({ settingsNeverLoad: true });
+    assert.equal(h.switchModel.model.visible, false);
   });
 });

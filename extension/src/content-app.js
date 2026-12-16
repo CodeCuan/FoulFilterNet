@@ -27,6 +27,11 @@
 //   play a video the user paused). "Enable sound" attaches or resumes the
 //   graph and presses play; the gate controller catches that play under its
 //   hold and plays again once the context runs.
+// - The on/off switch under the player (D01) is rendered on every sync from
+//   `derived.toggle`, which also puts it back if YouTube's re-rendering took
+//   it out. Its click goes to `setEnabled` (toggle.js), and comes back as a
+//   settings change through chrome.storage like the popup's. Optional: the
+//   harness has no column under its player and passes none.
 // - `sync()` is not re-entered: an event raised while applying (a fake
 //   element fires `pause` at once) runs one more pass afterwards.
 
@@ -34,6 +39,7 @@ import { createCensorController } from './censor-controller.js';
 import { createGateController } from './gate-controller.js';
 import { createOverlay } from './overlay.js';
 import { PLAYER_SELECTOR, watchPage } from './page.js';
+import { BELOW_SELECTOR } from './player-switch.js';
 import { badgeMessage, heartbeatMessage } from './protocol.js';
 import {
   INITIAL_SESSION,
@@ -102,6 +108,8 @@ export const SEEK_EVENT = 'seeking';
  * @param {{ attach(video: object): AttachResult }} options.audio  audio-graph.js's `getPageAudio()`.
  * @param {typeof watchPage} [options.watchPage]
  * @param {typeof createOverlay} [options.createOverlay]
+ * @param {typeof import('./player-switch.js').createPlayerSwitch} [options.createPlayerSwitch]  The under-player switch; none if absent.
+ * @param {(enabled: boolean) => Promise<unknown>} [options.setEnabled]  What its click calls: toggle.js's `set`.
  * @param {typeof MutationObserver} [options.MutationObserver]
  * @param {() => number} [options.now]  Milliseconds.
  * @param {(fn: () => void, ms: number) => unknown} [options.setTimeout]
@@ -118,6 +126,8 @@ export function startContent({
   audio,
   watchPage: watch = watchPage,
   createOverlay: makeOverlay = createOverlay,
+  createPlayerSwitch: makeSwitch,
+  setEnabled,
   MutationObserver,
   now = Date.now,
   setTimeout = globalThis.setTimeout,
@@ -154,6 +164,7 @@ export function startContent({
   }
 
   const overlay = makeOverlay({ document, onUnfiltered: clickUnfiltered, onEnable: clickEnable });
+  const playerSwitch = makeSwitch?.({ document, onToggle: clickToggle }) ?? null;
 
   const watcher = watch({
     document,
@@ -231,7 +242,7 @@ export function startContent({
   function attachAudio(retry) {
     const b = bound;
     if (b === null || b.graph !== null) return;
-    if (!state.settings.enabled || state.page.phase !== 'watching') return;
+    if (!state.settingsLoaded || !state.settings.enabled || state.page.phase !== 'watching') return;
     if (!retry && state.audio.status !== 'detached') return;
     const result = audio.attach(b.video);
     if (!result.ok) {
@@ -279,6 +290,11 @@ export function startContent({
     if (b.graph === null) attachAudio(true);
     else resumeAudio(b);
     playNow(b.video);
+  }
+
+  /** @param {boolean} enabled */
+  function clickToggle(enabled) {
+    setEnabled?.(enabled)?.catch?.(() => {});
   }
 
   /** @param {HTMLVideoElement} video */
@@ -343,6 +359,7 @@ export function startContent({
     bound?.gate.apply(d.gate);
 
     overlay.render(d.overlay, document.querySelector(PLAYER_SELECTOR));
+    playerSwitch?.render(d.toggle, document.querySelector(BELOW_SELECTOR));
 
     const badgeKey = JSON.stringify(d.badge);
     if (badgeKey !== lastBadge) {
@@ -423,6 +440,7 @@ export function startContent({
       if (timer !== null) clearTimeout(timer);
       timer = null;
       overlay.destroy();
+      playerSwitch?.destroy();
     },
   };
 }

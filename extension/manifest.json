@@ -15,7 +15,8 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "FoulFilter"
+    "default_title": "FoulFilter",
+    "default_popup": "popup.html"
   },
   "content_scripts": [
     {

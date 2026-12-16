@@ -1,0 +1,288 @@
+// player-switch.js against a tiny fake document, as overlay.test.js: elements
+// are EventTargets with children, attributes, a style that records
+// setProperty, and a shadow root. Just enough to drive the adapter.
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { BELOW_SELECTOR, SWITCH_HOST_ID, createPlayerSwitch } from '../src/player-switch.js';
+
+class FakeStyle {
+  values = new Map();
+  setProperty(name, value, priority) {
+    this.values.set(name, { value, priority });
+  }
+  get(name) {
+    return this.values.get(name)?.value;
+  }
+}
+
+class FakeNode extends EventTarget {
+  children = [];
+  parentNode = null;
+  #adopt(node) {
+    node.parentNode?.children.splice(node.parentNode.children.indexOf(node), 1);
+    node.parentNode = this;
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      this.#adopt(node);
+      this.children.push(node);
+    }
+  }
+  prepend(...nodes) {
+    for (const node of [...nodes].reverse()) {
+      this.#adopt(node);
+      this.children.unshift(node);
+    }
+  }
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+  *walk() {
+    for (const child of this.children) {
+      yield child;
+      yield* child.walk();
+      if (child.shadow) yield* child.shadow.walk();
+    }
+  }
+}
+
+class FakeElement extends FakeNode {
+  id = '';
+  type = '';
+  hidden = false;
+  textContent = '';
+  title = '';
+  style = new FakeStyle();
+  attributes = new Map();
+  shadow = null;
+  shadowMode = null;
+
+  constructor(tagName) {
+    super();
+    this.tagName = tagName.toUpperCase();
+  }
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+  }
+  getAttribute(name) {
+    return this.attributes.get(name) ?? null;
+  }
+  attachShadow({ mode }) {
+    this.shadowMode = mode;
+    this.shadow = new FakeNode();
+    return this.shadow;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+    this.parentNode = null;
+  }
+}
+
+class FakeDocument {
+  body = new FakeElement('body');
+  createElement(tag) {
+    return new FakeElement(tag);
+  }
+  getElementById(id) {
+    return [...this.body.walk()].find((e) => e.id === id) ?? null;
+  }
+}
+
+const ON = Object.freeze({ visible: true, enabled: true });
+const OFF = Object.freeze({ visible: true, enabled: false });
+const HIDDEN = Object.freeze({ visible: false, enabled: true });
+
+function setup() {
+  const document = new FakeDocument();
+  const below = new FakeElement('div');
+  below.id = 'below';
+  below.append(new FakeElement('ytd-watch-metadata'));
+  document.body.append(below);
+  const toggles = [];
+  const sw = createPlayerSwitch({ document, onToggle: (enabled) => toggles.push(enabled) });
+  const inside = () => [...sw.host.shadow.walk()];
+  const button = () => inside().find((e) => e.tagName === 'BUTTON');
+  const click = () => {
+    const event = new Event('click', { bubbles: true, cancelable: true });
+    button().dispatchEvent(event);
+    return event;
+  };
+  return { document, below, toggles, sw, inside, button, click };
+}
+
+describe('player switch: placement', () => {
+  it('looks under the player on a watch page', () => {
+    assert.equal(BELOW_SELECTOR, 'ytd-watch-flexy #below');
+  });
+
+  it('is not in the page until rendered', () => {
+    assert.equal(setup().sw.host.parentNode, null);
+  });
+
+  it('goes first under the player, above the title', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.equal(s.below.firstChild, s.sw.host);
+  });
+
+  it('sits at the right', () => {
+    const s = setup();
+    assert.equal(s.sw.host.style.get('justify-content'), 'flex-end');
+  });
+
+  it('has a findable id', () => {
+    assert.equal(setup().sw.host.id, SWITCH_HOST_ID);
+  });
+
+  it('uses a closed shadow root', () => {
+    assert.equal(setup().sw.host.shadowMode, 'closed');
+  });
+
+  it('does not duplicate itself over many renders', () => {
+    const s = setup();
+    for (let i = 0; i < 5; i++) s.sw.render(ON, s.below);
+    assert.equal(s.below.children.filter((c) => c.id === SWITCH_HOST_ID).length, 1);
+  });
+
+  it('removes a switch left behind by an earlier content script', () => {
+    const s = setup();
+    const stale = createPlayerSwitch({ document: s.document, onToggle: () => {} });
+    stale.render(ON, s.below);
+    s.sw.render(ON, s.below);
+    assert.deepEqual(
+      s.below.children.filter((c) => c.id === SWITCH_HOST_ID),
+      [s.sw.host],
+    );
+  });
+
+  it('puts itself back when YouTube takes it out', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    s.sw.host.remove();
+    s.sw.render(ON, s.below);
+    assert.equal(s.below.firstChild, s.sw.host);
+  });
+
+  it('moves to a new container when YouTube replaces it', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    const next = new FakeElement('div');
+    s.sw.render(ON, next);
+    assert.deepEqual([next.firstChild, s.below.children.includes(s.sw.host)], [s.sw.host, false]);
+  });
+
+  it('leaves the page when there is nowhere to go', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    s.sw.render(ON, null);
+    assert.equal(s.sw.host.parentNode, null);
+  });
+
+  it('is hidden when the model says so', () => {
+    const s = setup();
+    s.sw.render(HIDDEN, s.below);
+    assert.equal(s.sw.host.style.get('display'), 'none');
+  });
+
+  it('is shown when the model says so', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.equal(s.sw.host.style.get('display'), 'flex');
+  });
+});
+
+describe('player switch: what it shows', () => {
+  it('is a switch to assistive technology', () => {
+    assert.equal(setup().button().getAttribute('role'), 'switch');
+  });
+
+  it('is checked when on', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.equal(s.button().getAttribute('aria-checked'), 'true');
+  });
+
+  it('is unchecked when off', () => {
+    const s = setup();
+    s.sw.render(OFF, s.below);
+    assert.equal(s.button().getAttribute('aria-checked'), 'false');
+  });
+
+  it('says FoulFilter and its state', () => {
+    const s = setup();
+    s.sw.render(OFF, s.below);
+    const text = s.inside().map((e) => e.textContent).join(' ');
+    assert.match(text, /FoulFilter.*Off/);
+  });
+
+  it('follows the state across renders', () => {
+    const s = setup();
+    s.sw.render(OFF, s.below);
+    s.sw.render(ON, s.below);
+    assert.equal(s.button().getAttribute('aria-checked'), 'true');
+  });
+
+  it('has a tooltip saying what a click does', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.match(s.button().title, /turn .*off/i);
+  });
+
+  it('takes its colours from YouTube, so it follows light and dark', () => {
+    const s = setup();
+    const colours = s.inside().flatMap((e) => [e.style.get('color'), e.style.get('background')]).filter(Boolean);
+    assert.ok(colours.some((c) => c.includes('var(--yt-spec-')));
+  });
+
+  it('sets every style through the CSSOM as important', () => {
+    const s = setup();
+    const all = [s.sw.host, ...s.inside()].flatMap((e) => [...e.style.values.values()]);
+    assert.ok(all.every((v) => v.priority === 'important'));
+  });
+});
+
+describe('player switch: clicks', () => {
+  it('asks to turn it off when on', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    s.click();
+    assert.deepEqual(s.toggles, [false]);
+  });
+
+  it('asks to turn it on when off', () => {
+    const s = setup();
+    s.sw.render(OFF, s.below);
+    s.click();
+    assert.deepEqual(s.toggles, [true]);
+  });
+
+  it('keeps the click from YouTube', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.equal(s.click().defaultPrevented, true);
+  });
+
+  it('does nothing once destroyed', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    s.sw.destroy();
+    s.click();
+    assert.deepEqual(s.toggles, []);
+  });
+
+  it('leaves the page when destroyed', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    s.sw.destroy();
+    assert.equal(s.sw.host.parentNode, null);
+  });
+
+  it('stays out once destroyed', () => {
+    const s = setup();
+    s.sw.destroy();
+    s.sw.render(ON, s.below);
+    assert.equal(s.sw.host.parentNode, null);
+  });
+});

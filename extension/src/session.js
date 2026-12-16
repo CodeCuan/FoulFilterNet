@@ -79,6 +79,27 @@
 // - `enabled: false`: censor mode `open`, no heartbeats, no overlay, no hold
 //   (the gate sees it as unfiltered), badge OFF.
 //
+// Decided (D01, the on/off switch):
+// - Moving the switch either way forgets the video as a navigation does
+//   (view, Hits, errors, "Watch unfiltered", the heartbeat in flight), but
+//   keeps the page and the element's audio. Off then has nothing left that
+//   could hold or complain, and a reply to a heartbeat sent before it is
+//   dropped. On starts the current video afresh, heartbeating at once: the
+//   server may have let the session go meanwhile, and stale errors from
+//   before (the service was down, say) should not hold it again.
+// - The Watch Session is left to the server's idle timeout rather than
+//   cancelled: a cancel is a call to the service, which off promises not to
+//   make (and which fails anyway when the service is down), and a complete
+//   session kept for 30 min makes switching back on instant.
+// - Until the settings are loaded nothing acts: no hold, no overlay, an empty
+//   badge, no switch (and content-app.js attaches no audio). The defaults say
+//   on, so holding meanwhile would pause and flash the overlay on every page
+//   for a user who has switched it off. The cost for a user who has it on is
+//   the few milliseconds chrome.storage takes, on top of the content script
+//   only arriving at document_idle, by when autoplay has long started.
+// - `toggle`: the under-player switch, shown on a watch page once the
+//   settings are known.
+//
 // Decided (W17, time to first play):
 // - A seek makes the next heartbeat due at once (or as soon as the one in
 //   flight is answered), so the server picks its next window from the new
@@ -106,6 +127,7 @@ import {
 } from './gate.js';
 import { INITIAL_PAGE_STATE, isFilterable } from './page-state.js';
 import { DEFAULT_SETTINGS, normaliseSettings } from './settings.js';
+import { OFF_COLOR, OFF_TITLE } from './toggle.js';
 
 /**
  * @typedef {import('./page-state.js').PageState} PageState
@@ -167,6 +189,7 @@ import { DEFAULT_SETTINGS, normaliseSettings } from './settings.js';
  * @property {OverlayModel & { showEnable?: boolean }} overlay
  * @property {Badge} badge
  * @property {boolean} miniplayer  The miniplayer is playing and muted.
+ * @property {{ visible: boolean, enabled: boolean }} toggle  The under-player switch.
  *
  * @typedef {{ action: 'hold', reason: 'audio-suspended', heldByUs: true, resume: false }} SessionHold
  */
@@ -199,7 +222,7 @@ export const BADGE_COLORS = Object.freeze({
   filtering: '#188038',
   problem: '#d93025',
   muted: '#e37400',
-  off: '#5f6368',
+  off: OFF_COLOR,
 });
 
 /** @type {ReadonlyArray<Hit>} */
@@ -287,9 +310,7 @@ export function reduceSession(state, event) {
     case 'page':
       return onPage(state, event.page);
     case 'settings':
-      return isObject(event.settings)
-        ? with_(state, { settings: normaliseSettings(event.settings), settingsLoaded: true })
-        : state;
+      return onSettings(state, event.settings);
     case 'unfiltered':
       return state.page.phase === 'watching' ? with_(state, { unfiltered: true }) : state;
     case 'audio':
@@ -307,6 +328,17 @@ export function reduceSession(state, event) {
     default:
       return state;
   }
+}
+
+/**
+ * @param {SessionState} state
+ * @param {unknown} raw
+ */
+function onSettings(state, raw) {
+  if (!isObject(raw)) return state;
+  const settings = normaliseSettings(raw);
+  const switched = state.settingsLoaded && settings.enabled !== state.settings.enabled;
+  return with_(state, { settings, settingsLoaded: true, ...(switched ? FRESH_VIDEO : {}) });
 }
 
 /**
@@ -534,7 +566,7 @@ export function gateInput(state, media) {
     page: state.page,
     view: state.view,
     error: gateError(state, m),
-    unfiltered: state.unfiltered || !state.settings.enabled,
+    unfiltered: state.unfiltered || !state.settings.enabled || !state.settingsLoaded,
     failPolicy: state.settings.failPolicy,
     position: m.position,
     playbackRate: m.playbackRate,
@@ -576,6 +608,7 @@ export function isMiniplayerMuted(state, media) {
  */
 function censorMode(state, gate) {
   const page = state.page;
+  if (!state.settingsLoaded) return 'mute';
   if (!state.settings.enabled) return 'open';
   if (page.phase !== 'watching') return 'mute';
   if (page.adShowing) return 'open';
@@ -627,7 +660,10 @@ function badge(text, color, title) {
  */
 function badgeFor(state, gate, overlay, miniplayer) {
   const page = state.page;
-  if (!state.settings.enabled) return badge('OFF', BADGE_COLORS.off, 'FoulFilter is off. Turn it on in its options.');
+  if (!state.settingsLoaded) return badge('', BADGE_COLORS.idle, 'FoulFilter');
+  if (!state.settings.enabled) {
+    return badge('OFF', BADGE_COLORS.off, OFF_TITLE);
+  }
   if (miniplayer) return badge('MUTE', BADGE_COLORS.muted, `${MINIPLAYER_OVERLAY.title}. ${MINIPLAYER_OVERLAY.detail}`);
   if (page.phase !== 'watching') return badge('', BADGE_COLORS.idle, 'FoulFilter');
   if (state.unfiltered) return badge('OFF', BADGE_COLORS.off, 'FoulFilter: watching this video unfiltered.');
@@ -663,7 +699,7 @@ export function deriveSession(state, media) {
   const miniplayer = isMiniplayerMuted(state, m);
   /** @type {OverlayModel & { showEnable?: boolean }} */
   let overlay;
-  if (!state.settings.enabled) overlay = HIDDEN_OVERLAY;
+  if (!state.settings.enabled || !state.settingsLoaded) overlay = HIDDEN_OVERLAY;
   else if (miniplayer) overlay = MINIPLAYER_OVERLAY;
   else if (suspended) overlay = SUSPENDED_OVERLAY;
   else overlay = gateOverlay(input, /** @type {GateDecision} */ (gate));
@@ -678,5 +714,9 @@ export function deriveSession(state, media) {
     overlay,
     badge: badgeFor(state, gate, overlay, miniplayer),
     miniplayer,
+    toggle: {
+      visible: state.settingsLoaded && state.page.phase === 'watching',
+      enabled: state.settings.enabled,
+    },
   };
 }

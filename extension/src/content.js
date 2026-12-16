@@ -11,8 +11,10 @@
 
 import { getPageAudio } from './audio-graph.js';
 import { startContent } from './content-app.js';
+import { createPlayerSwitch } from './player-switch.js';
 import { createMessenger } from './protocol.js';
 import { createSettingsStore } from './settings.js';
+import { createToggle } from './toggle.js';
 
 /** Whether session events are logged to the console. */
 function debugEnabled() {
@@ -23,11 +25,15 @@ function debugEnabled() {
   }
 }
 
+const settings = createSettingsStore({ area: chrome.storage.sync, onChanged: chrome.storage.onChanged });
+
 const app = startContent({
   document,
   window,
   send: createMessenger((message) => chrome.runtime.sendMessage(message)),
-  settings: createSettingsStore({ area: chrome.storage.sync, onChanged: chrome.storage.onChanged }),
+  settings,
+  createPlayerSwitch,
+  setEnabled: createToggle({ store: settings }).set,
   audio: getPageAudio(),
   log: debugEnabled() ? (what, detail) => console.debug('FoulFilter', what, detail) : undefined,
 });

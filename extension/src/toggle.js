@@ -1,0 +1,125 @@
+// The on/off switch (D01): the one place that knows what the switch means.
+//
+// Two switches move it, the toolbar popup and the one under the YouTube
+// player, and both write `settings.enabled` through createToggle, so
+// chrome.storage is the single truth and onChanged keeps them in step. The
+// content script reacts to the setting itself (session.js: off is no
+// heartbeats, no overlay, no hold, sound open). The service worker reacts in
+// applyToggle, and that is where D04 hangs Doorman (`POST /on`, `POST /off`):
+// the worker sees every change whichever switch made it, and only the worker
+// may fetch, because a content script's requests carry youtube.com's origin.
+//
+// Pure apart from what it is handed.
+
+/**
+ * @typedef {import('./settings.js').SettingsStore} SettingsStore
+ * @typedef {import('./relay.js').ActionLike} ActionLike
+ * @typedef {{ text: string, color: string, title: string }} Badge
+ */
+
+/** The badge colour for off; session.js's `BADGE_COLORS.off` is the same grey. */
+export const OFF_COLOR = '#5f6368';
+
+/** What the toolbar button says on a tab before any content script sets its own. */
+const NAME = 'FoulFilter';
+
+/** The toolbar title while off; session.js gives a YouTube tab the same. */
+export const OFF_TITLE = 'FoulFilter is off. Turn it on with its switch under the video or on this button.';
+
+/**
+ * The badge for every tab that has not set its own. YouTube tabs set theirs
+ * (session.js's badge, which is OFF too when off); this covers the rest, so
+ * the toolbar says OFF wherever the user looks.
+ *
+ * @param {boolean} enabled
+ * @returns {Badge}
+ */
+export function globalBadge(enabled) {
+  return enabled ? { text: '', color: OFF_COLOR, title: NAME } : { text: 'OFF', color: OFF_COLOR, title: OFF_TITLE };
+}
+
+/**
+ * What a switch shows.
+ *
+ * @param {boolean} enabled
+ * @returns {{ checked: boolean, label: string, state: 'On' | 'Off', title: string }}
+ */
+export function switchView(enabled) {
+  return enabled
+    ? { checked: true, label: NAME, state: 'On', title: 'FoulFilter is filtering. Click to turn it off.' }
+    : { checked: false, label: NAME, state: 'Off', title: 'FoulFilter is off. Click to turn it on.' };
+}
+
+/**
+ * The popup's one line under the switch. When on, the active tab's toolbar
+ * title is the best account of what is happening there (each YouTube tab
+ * keeps it current); when off it is not consulted, since the tab may not have
+ * caught up with the switch yet.
+ *
+ * @param {{ enabled: boolean, tabTitle: string | null | undefined }} facts
+ * @returns {string}
+ */
+export function popupStatus({ enabled, tabTitle }) {
+  if (!enabled) return 'Off: videos play unfiltered and FoulFilter does not contact FoulFilterNet.';
+  const title = typeof tabTitle === 'string' ? tabTitle.replace(/\s+/g, ' ').trim() : '';
+  if (title === '' || title === NAME || title === OFF_TITLE) return 'On: open a YouTube video to filter it.';
+  return title;
+}
+
+/**
+ * Read and move the switch through the settings store.
+ *
+ * @param {{ store: SettingsStore }} dependencies
+ */
+export function createToggle({ store }) {
+  return {
+    /** @returns {Promise<boolean>} */
+    async load() {
+      return (await store.load()).enabled;
+    },
+
+    /**
+     * @param {unknown} enabled
+     * @returns {Promise<boolean>}  What is stored afterwards.
+     */
+    async set(enabled) {
+      if (typeof enabled !== 'boolean') return (await store.load()).enabled;
+      const result = await store.save({ enabled });
+      return result.settings.enabled;
+    },
+
+    /**
+     * Only moves of the switch, not changes to other settings.
+     *
+     * @param {(enabled: boolean) => void} listener
+     * @returns {() => void}  Unsubscribe.
+     */
+    subscribe(listener) {
+      return store.subscribe((next, previous) => {
+        if (next.enabled !== previous.enabled) listener(next.enabled);
+      });
+    },
+  };
+}
+
+/**
+ * What the service worker does when the switch is read or moves: the global
+ * badge. Never rejects; a toolbar that refuses changes nothing else.
+ *
+ * @param {{ enabled: boolean, action: ActionLike | undefined }} options
+ */
+export async function applyToggle({ enabled, action }) {
+  if (!action) return;
+  const badge = globalBadge(enabled);
+  await Promise.all([
+    Promise.resolve()
+      .then(() => action.setBadgeText(/** @type {any} */ ({ text: badge.text })))
+      .catch(() => {}),
+    Promise.resolve()
+      .then(() => action.setBadgeBackgroundColor(/** @type {any} */ ({ color: badge.color })))
+      .catch(() => {}),
+    Promise.resolve()
+      .then(() => action.setTitle(/** @type {any} */ ({ title: badge.title })))
+      .catch(() => {}),
+  ]);
+}

@@ -32,6 +32,25 @@ what it needs installed and how it behaves is in
    connection**. It should say web video is ready; if not, it says what is
    missing (yt-dlp or Deno on the server's `PATH`).
 
+### The on/off switch
+
+Two switches move the one `enabled` setting: **FoulFilter On/Off** at the
+bottom right under the YouTube player, and the same switch in the popup the
+toolbar button opens (with one line saying what the current tab is doing). Both
+write through `chrome.storage`, so each follows the other at once, in every tab.
+
+Off means quiet: the content script sends the service nothing (no heartbeats,
+no config calls), shows no overlay, never holds or pauses the video, and opens
+the audio graph to unmodified sound if it was filtering. The video's Watch
+Session is not cancelled — that would be a call to the service — but left to
+the server's idle timeout (2 min while working, 30 min once complete, which
+makes switching back on instant). The badge says `OFF` on every tab. On again
+starts the current video afresh, without a reload.
+
+The logic lives in `src/toggle.js`. The service worker's reaction to a change,
+whichever switch made it, is `applyToggle` there; that is where D04 adds the
+Doorman launcher.
+
 After editing any file, click the reload arrow on the extension's card, then
 **reload any open YouTube tabs**: Chrome does not re-inject content scripts
 into pages that were already open, and the old ones lose their connection to
@@ -44,7 +63,7 @@ All five live under one `chrome.storage.sync` key, `settings`
 
 | Option | Default | Notes |
 |---|---|---|
-| **Filter YouTube videos** (`enabled`) | on | Off means no heartbeats, no overlay, no hold, and the audio graph is never attached |
+| **Filter YouTube videos** (`enabled`) | on | The on/off switch (above). Off means no heartbeats, no overlay, no hold, and the audio graph is never attached (or is opened, if it was) |
 | **FoulFilterNet server** (`serverUrl`) | `http://localhost:8000` | Any http(s) URL, trimmed, no credentials, query or fragment; another host is a warning, and another origin is requested as a permission when saved (below) |
 | **Censor method** (`censorMethod`) | `silence` | `silence` or `bleep`; `remove` is not available live and is saved as `silence` with a warning (ADR-0004) |
 | **When a video cannot be filtered** (`failPolicy`) | `closed` | V1's only answer: hold it, say why, and offer **Watch unfiltered** |
@@ -52,8 +71,8 @@ All five live under one `chrome.storage.sync` key, `settings`
 
 The toolbar badge shows what the extension is doing in that tab: `✓` filtering,
 `…` preparing, `AD` standing aside for an ad, `MUTE` the miniplayer muted,
-`OFF` disabled or watching unfiltered, `!` something is wrong. The overlay in
-the player appears only while playback is held.
+`OFF` switched off (on every tab) or watching unfiltered, `!` something is
+wrong. The overlay in the player appears only while playback is held.
 
 ### A server somewhere other than `localhost:8000`
 
@@ -77,11 +96,14 @@ extension's Details page if you care.
 | `src/protocol.js` | pure | Messages between pages and the service worker, their validators, and `createMessenger` |
 | `src/relay.js` | pure (injected) | What the service worker does with one message |
 | `src/connection.js` | pure | Sentences for the user about the connection |
-| `src/background.js` | adapter | Service worker: `runtime.onMessage` → relay (including `ff/badge`, applied to the sender's tab through `chrome.action`) |
+| `src/background.js` | adapter | Service worker: `runtime.onMessage` → relay (including `ff/badge`, applied to the sender's tab through `chrome.action`); the switch's changes (and the stored state at startup) → `applyToggle` |
+| `src/toggle.js` | pure + store | The on/off switch: `createToggle({store})` (`load`, `set`, `subscribe` to moves only), what a switch and the popup say (`switchView`, `popupStatus`), the global `OFF` badge, and `applyToggle`, the worker's one reaction (D04's hook) |
+| `popup.html`, `src/popup.js` | adapter | Toolbar popup: the switch, one line of status (the active tab's toolbar title when on), a link to the options |
+| `src/player-switch.js` | adapter (injected document) | The switch under the player: first child of `ytd-watch-flexy #below`, right-aligned, closed shadow root, YouTube's `--yt-spec-*` colours; put back on each sync if YouTube removed it; removes a stale copy left by an earlier content script |
 | `options.html`, `src/options.js` | adapter | Options page and "Test connection" |
 | `src/content-loader.js` | adapter (classic) | Content script: loads `src/content.js` as a module |
 | `src/content.js` | adapter (module) | Content script entry point: hands the real browser to `content-app.js`; `localStorage.ffDebug = '1'` on YouTube logs every session event |
-| `src/content-app.js` | adapter (injected everything) | The wiring (W15): page watcher → session reducer → gate controller, censor controller, overlay, badge and the heartbeat timer; one gate + censor controller per `<video>`; attaches the audio graph on the first `play` |
+| `src/content-app.js` | adapter (injected everything) | The wiring (W15): page watcher → session reducer → gate controller, censor controller, overlay, the under-player switch, badge and the heartbeat timer; one gate + censor controller per `<video>`; attaches the audio graph on the first `play` |
 | `src/session.js` | pure | The content script's reducer: page, heartbeat replies (generation- and sequence-tagged), settings, "Watch unfiltered", audio attach → state; derives the heartbeat cadence and request, the W13 gate input, censor mode, overlay and badge. Holds the failure policy (error tolerance, miniplayer mute) |
 | `src/video-id.js` | pure | `https://www.youtube.com/watch?v=<id>` → the 11-character ID, anything else → null; `isVideoId` |
 | `src/page-state.js` | pure | Page events → `{phase: idle/leaving/watching, videoId, adShowing, hasVideoElement, generation}`; `shouldMute`, `isFilterable` |

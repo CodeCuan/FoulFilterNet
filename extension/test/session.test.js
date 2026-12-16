@@ -1685,3 +1685,99 @@ describe('session: a seek (W17)', () => {
     assert.equal(heartbeatRequest(s, media({ position: 300 })).position, 300);
   });
 });
+
+describe('session: the on/off toggle (D01)', () => {
+  const off = loaded({ enabled: false });
+  const on = loaded();
+  const notLoaded = run(onPage());
+
+  it('forgets the video when turned off, so nothing about it is kept for later', () => {
+    const s = reduceSession(answered(watching()), off);
+    assert.deepEqual([s.view, s.hits, s.session, s.revision], [null, null, null, null]);
+  });
+
+  it('forgets the failures when turned off', () => {
+    const s = reduceSession(failTimes(watching(), 2), off);
+    assert.deepEqual([s.lastError, s.consecutiveErrors], [null, 0]);
+  });
+
+  it('drops the heartbeat in flight when turned off, so its late reply is ignored', () => {
+    const s = reduceSession(sent(watching()), off);
+    assert.equal(s.inflight, null);
+  });
+
+  it('ignores the reply of a heartbeat sent before it was turned off', () => {
+    const before = sent(watching());
+    const s = reduceSession(reduceSession(before, off), {
+      type: 'heartbeat-reply',
+      generation: before.inflight.generation,
+      seq: before.inflight.seq,
+      result: { ok: true, view: view() },
+    });
+    assert.equal(s.view, null);
+  });
+
+  it('starts the video afresh when turned on again', () => {
+    const s = run(loaded(), onPage(), { type: 'unfiltered' }, off, on);
+    assert.equal(s.unfiltered, false);
+  });
+
+  it('heartbeats at once when turned on again', () => {
+    const s = reduceSession(reduceSession(answered(watching(), view(), 1000), off), on);
+    assert.equal(nextHeartbeatAt(s), 0);
+  });
+
+  it('keeps the page when turned off', () => {
+    assert.equal(reduceSession(answered(watching()), off).videoId, A);
+  });
+
+  it('keeps the audio state when turned off (it belongs to the element)', () => {
+    assert.equal(reduceSession(reduceSession(watching(), audioRunning), off).audio.status, 'running');
+  });
+
+  it('keeps the video when another setting changes', () => {
+    const s = reduceSession(answered(watching()), loaded({ censorMethod: 'bleep' }));
+    assert.notEqual(s.view, null);
+  });
+
+  it('opens the sound when turned off mid-video', () => {
+    const s = reduceSession(reduceSession(answered(watching()), audioRunning), off);
+    assert.equal(deriveSession(s, media()).mode, 'open');
+  });
+
+  it('says how to turn it back on in the badge title', () => {
+    assert.match(deriveSession(run(off, onPage()), media()).badge.title, /switch/i);
+  });
+
+  it('does not hold before the settings are loaded', () => {
+    assert.equal(deriveSession(notLoaded, media()).gate.action, 'none');
+  });
+
+  it('lets go of a hold it made before the settings were loaded', () => {
+    assert.equal(deriveSession(notLoaded, media({ heldByUs: true, paused: true })).gate.action, 'release');
+  });
+
+  it('shows no overlay before the settings are loaded', () => {
+    assert.equal(deriveSession(notLoaded, media()).overlay.visible, false);
+  });
+
+  it('shows an empty badge before the settings are loaded', () => {
+    assert.equal(deriveSession(notLoaded, media()).badge.text, '');
+  });
+
+  it('shows the under-player switch on a watch page', () => {
+    assert.deepEqual(deriveSession(watching(), media()).toggle, { visible: true, enabled: true });
+  });
+
+  it('shows the under-player switch off when disabled', () => {
+    assert.deepEqual(deriveSession(run(off, onPage()), media()).toggle, { visible: true, enabled: false });
+  });
+
+  it('hides the under-player switch away from a watch page', () => {
+    assert.equal(deriveSession(run(on, onPage({ phase: 'idle', videoId: null })), media()).toggle.visible, false);
+  });
+
+  it('hides the under-player switch until the settings are loaded', () => {
+    assert.equal(deriveSession(notLoaded, media()).toggle.visible, false);
+  });
+});

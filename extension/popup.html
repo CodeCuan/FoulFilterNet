@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FoulFilter</title>
+    <style>
+      :root { color-scheme: light dark; font: 13px/1.4 system-ui, sans-serif; }
+      body { width: 16rem; margin: 0; padding: 0.75rem 0.9rem; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+      h1 { font-size: 1rem; margin: 0; }
+      button[role='switch'] {
+        display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.2rem 0.1rem;
+        border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer;
+      }
+      .track { position: relative; width: 2.2rem; height: 1.2rem; border-radius: 0.6rem; background: #9aa0a6; transition: background 0.15s; }
+      .knob { position: absolute; top: 0.1rem; left: 0.1rem; width: 1rem; height: 1rem; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); transition: left 0.15s; }
+      button[aria-checked='true'] .track { background: #1a73e8; }
+      button[aria-checked='true'] .knob { left: 1.1rem; }
+      button:disabled { cursor: default; opacity: 0.6; }
+      #status { margin: 0.6rem 0 0; opacity: 0.8; }
+      #options { display: inline-block; margin-top: 0.6rem; font-size: 0.9em; }
+    </style>
+  </head>
+  <body>
+    <div class="row">
+      <h1>FoulFilter</h1>
+      <button type="button" id="switch" role="switch" aria-checked="false" disabled>
+        <span id="state">…</span>
+        <span class="track"><span class="knob"></span></span>
+      </button>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <a href="#" id="options">Options</a>
+    <script type="module" src="src/popup.js"></script>
+  </body>
+</html>

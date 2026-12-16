@@ -3,12 +3,20 @@
 // It also sets the toolbar badge a content script asks for (`ff/badge`) on
 // that script's tab. All the logic is in relay.js; nothing is kept between
 // messages, because MV3 stops an idle worker.
+//
+// D01: whichever switch moves (popup or under the player), the worker hears
+// it through chrome.storage and hands it to toggle.js's applyToggle, the one
+// place the worker reacts to on/off (D04 adds Doorman there). It also applies
+// the stored state when the browser starts or the extension is (re)loaded,
+// because Chrome forgets a global badge at restart.
 
 import { isFromExtension, isProtocolMessage } from './protocol.js';
 import { createRelay } from './relay.js';
 import { createSettingsStore } from './settings.js';
+import { applyToggle, createToggle } from './toggle.js';
 
 const store = createSettingsStore({ area: chrome.storage.sync, onChanged: chrome.storage.onChanged });
+const toggle = createToggle({ store });
 
 const relay = createRelay({
   loadSettings: store.load,
@@ -26,3 +34,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   relay.handle(message, sender).then(sendResponse);
   return true; // the reply is sent asynchronously
 });
+
+// Top level for the same reason: a storage change wakes the worker.
+toggle.subscribe((enabled) => applyToggle({ enabled, action: chrome.action }));
+
+const applyStored = () => toggle.load().then((enabled) => applyToggle({ enabled, action: chrome.action }));
+chrome.runtime.onStartup.addListener(applyStored);
+chrome.runtime.onInstalled.addListener(applyStored);

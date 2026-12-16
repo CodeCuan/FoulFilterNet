@@ -103,6 +103,47 @@ describe('manifest.json', () => {
   it('has a toolbar action', () => {
     assert.equal(typeof manifest.action, 'object');
   });
+
+  it('opens the on/off popup from the toolbar', () => {
+    assert.equal(manifest.action.default_popup, 'popup.html');
+  });
+});
+
+describe('popup page', () => {
+  const page = manifest.action.default_popup;
+  const html = read(page);
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+
+  it('exists', () => {
+    assert.ok(exists(page));
+  });
+
+  it('has exactly one script', () => {
+    assert.equal(scripts.length, 1);
+  });
+
+  it('has no inline script (MV3 forbids it)', () => {
+    for (const [, , body] of scripts) assert.equal(body.trim(), '');
+  });
+
+  it('has no inline event handlers (MV3 forbids them)', () => {
+    assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
+  });
+
+  it('loads its script as a module from a file that exists, importing only files that exist', () => {
+    const [, attributes] = scripts[0];
+    assert.match(attributes, /type="module"/);
+    const src = posix.join(posix.dirname(page), /src="([^"]+)"/.exec(attributes)[1]);
+    for (const path of reachableFrom(src)) assert.ok(exists(path), `${path} is imported but missing`);
+  });
+
+  it('has a switch', () => {
+    assert.match(html, /role="switch"/);
+  });
+
+  it('is not web accessible', () => {
+    assert.equal(isWebAccessible(page), false);
+  });
 });
 
 describe('service worker', () => {
@@ -118,6 +159,10 @@ describe('service worker', () => {
     for (const path of reachableFrom(manifest.background.service_worker)) {
       assert.ok(exists(path), `${path} is imported but missing`);
     }
+  });
+
+  it('registers its storage listener at the top level, so the switch reaches a stopped worker', () => {
+    assert.match(read(manifest.background.service_worker), /^toggle\.subscribe\(/m);
   });
 
   it('registers its message listener at the top level', () => {
