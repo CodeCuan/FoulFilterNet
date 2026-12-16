@@ -319,8 +319,11 @@ other origin is requested as a Chrome permission when you save it), **Filter
 YouTube videos** on or off, the **censor method** (`silence` or `bleep`; there
 is no `remove` live, as there is none for video files), what happens **when a
 video cannot be filtered** (hold it and offer to watch unfiltered, which is V1's
-only answer), and a **timing offset** of ±500 ms for a viewer whose output
-latency needs it.
+only answer), a **timing offset** of ±500 ms for a viewer whose output
+latency needs it, and the launcher: **Switch FoulFilterNet on and off with
+Doorman** (on by default) and the **Launcher (Doorman) URL**
+(`http://localhost:8001` by default; another origin is requested as a
+permission, like the server's).
 
 **Switching it off.** A switch under the YouTube player (bottom right) and the
 same switch in the toolbar popup turn filtering on and off; they stay in step.
@@ -328,6 +331,21 @@ Off, the extension leaves FoulFilterNet alone entirely — no calls, no overlay,
 no held playback, the video's sound untouched — so it is quiet when the service
 is not running. Switching it on again filters the current video without a
 reload.
+
+**Switching the service with it (Doorman).** With the container set up
+([Running in Docker](#running-in-docker)) and Doorman running, the same switch
+starts and stops the service itself: On asks Doorman to start the
+`foulfilternet` container, and the video waits calmly — the overlay says
+*FoulFilterNet is starting*, the popup *Starting FoulFilter…* — until it
+answers (a few seconds; up to about 20 the first time), then plays filtered
+without a reload. Off asks Doorman to stop it, which frees the GPU memory.
+Doorman stops it by itself after an hour unused, and the switch then reads Off
+(the extension checks every minute while on, when the popup opens, and when a
+watch page opens); the popup shows when that idle stop is due. If Doorman is
+not running, or the container does not exist, the switch works exactly as
+above, talking to the service directly, and the popup says so in one line —
+which is how a native run behaves; turn **Switch FoulFilterNet on and off with
+Doorman** off in the options to skip Doorman altogether.
 
 The toolbar badge says what the extension is doing on that tab: `✓` filtering,
 `…` preparing, `AD` standing aside for an ad, `MUTE` the miniplayer muted, `OFF`

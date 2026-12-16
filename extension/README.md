@@ -48,8 +48,55 @@ makes switching back on instant). The badge says `OFF` on every tab. On again
 starts the current video afresh, without a reload.
 
 The logic lives in `src/toggle.js`. The service worker's reaction to a change,
-whichever switch made it, is `applyToggle` there; that is where D04 adds the
-Doorman launcher.
+whichever switch made it, is `applyToggle` there, which hands the move to the
+launcher (below).
+
+### The launcher: Doorman (D04)
+
+Doorman (its own repository; `docs/06-doorman-plan.md`) is an always-on
+service on `http://localhost:8001` that starts and stops the `foulfilternet`
+container. With **Switch FoulFilterNet on and off with Doorman** on (the
+default), the switch drives it:
+
+- **A person's move.** On → the worker calls `POST /on`, then polls
+  `GET /state` (every second for 20 s, then every 2 s, then every 5 s; for at
+  most 3 min) until `ready`. Off → `POST /off` (it returns once Docker has
+  stopped the container; the timeout is 20 s). Only the worker calls Doorman:
+  Doorman refuses a POST from a web page's origin and allows
+  `chrome-extension://`.
+- **Starting…** The worker keeps what Doorman last said as a snapshot in
+  `chrome.storage.local` (`launcher`). While on and Doorman says the container
+  is starting (or running but not answering `/health` yet), a YouTube tab does
+  not heartbeat, holds the video with the gate's existing `starting` hold (as
+  before a Watch Session's first answer) and its overlay says *FoulFilterNet is
+  starting*, never an error; the popup says *Starting FoulFilter…*. Once ready
+  the tab heartbeats at once and filters, without a reload. The overlay, not
+  the under-player switch, carries this: the hold shows it already, where the
+  paused video is, and the switch stays a plain On/Off.
+- **Doorman's truth.** The worker reads `/state` when the browser starts or
+  the extension is (re)loaded, every minute while on (a `chrome.alarms` alarm:
+  only an alarm wakes a stopped MV3 worker), when the popup opens, and when a
+  watch page opens (`ff/launcher`; a tab also sends it every 5 s while
+  waiting, which wakes a worker stopped mid-start). `desired: off` with the
+  container stopped (an idle stop, or Off on Doorman's page) switches the
+  extension off. That change is marked as adopted, so it never calls
+  `POST /off` back; a read that a person's move overtook is dropped.
+  `desired: off` with the container running was started by hand and is left
+  alone (the popup notes it). `desired: on` while the extension is off is
+  adopted only at startup; otherwise the extension's Off stands until someone
+  moves a switch, and the popup says the service is still running (Doorman's
+  idle stop takes it down within the hour).
+- **No Doorman.** Unreachable, `missing` or `error`: nothing changes — the
+  switch works as D01, the tab talks to FoulFilterNet directly (which may be
+  running natively), and the popup shows one line with Doorman's detail. No
+  page overlay is ever about Doorman. A crash (`desired: on`, stopped, "exited
+  with code N") is not *starting*: the tab heartbeats and meets the usual
+  failure overlay, and the popup notes the exit code.
+
+The popup's lines: the status (Off, *Starting FoulFilter…*, or what the tab is
+doing), *FoulFilterNet is ready. Will stop after 1 h idle at HH:MM* (from
+`idleStopAt`, in local time; 1 h is Doorman's default idle timeout), and one
+note about Doorman when there is something to say.
 
 After editing any file, click the reload arrow on the extension's card, then
 **reload any open YouTube tabs**: Chrome does not re-inject content scripts
@@ -58,7 +105,7 @@ the extension.
 
 ### Options
 
-All five live under one `chrome.storage.sync` key, `settings`
+All seven live under one `chrome.storage.sync` key, `settings`
 (`src/settings.js` owns their defaults and validation):
 
 | Option | Default | Notes |
@@ -68,6 +115,8 @@ All five live under one `chrome.storage.sync` key, `settings`
 | **Censor method** (`censorMethod`) | `silence` | `silence` or `bleep`; `remove` is not available live and is saved as `silence` with a warning (ADR-0004) |
 | **When a video cannot be filtered** (`failPolicy`) | `closed` | V1's only answer: hold it, say why, and offer **Watch unfiltered** |
 | **Timing offset** (`offsetMs`) | `0` | Shifts every Hit, positive being later; a whole number of milliseconds, clamped to ±500. The padding is already 150 ms before and 250 ms after, so this is an escape hatch for an unusual output latency |
+| **Switch FoulFilterNet on and off with Doorman** (`launcherEnabled`) | on | The switch also starts and stops the container through Doorman (above). Off for a native run, or a container you start yourself: Doorman is then never called |
+| **Launcher (Doorman) URL** (`launcherUrl`) | `http://localhost:8001` | Same rules as the server URL; another origin is requested as a permission when saved, together with the server's |
 
 The toolbar badge shows what the extension is doing in that tab: `✓` filtering,
 `…` preparing, `AD` standing aside for an ad, `MUTE` the miniplayer muted,
@@ -76,7 +125,8 @@ wrong. The overlay in the player appears only while playback is held.
 
 ### A server somewhere other than `localhost:8000`
 
-The manifest grants `http://localhost:8000/*` at install. Any other origin is
+The manifest grants `http://localhost:8000/*` and Doorman's
+`http://localhost:8001/*` at install. Any other origin is
 in `optional_host_permissions` (`http://*/*`, `https://*/*`) and is requested
 at run time: saving (or testing) another server URL in the options page asks
 Chrome for that one origin, e.g. `http://127.0.0.1:9000/*`. Refuse and the URL
@@ -96,15 +146,18 @@ extension's Details page if you care.
 | `src/protocol.js` | pure | Messages between pages and the service worker, their validators, and `createMessenger` |
 | `src/relay.js` | pure (injected) | What the service worker does with one message |
 | `src/connection.js` | pure | Sentences for the user about the connection |
-| `src/background.js` | adapter | Service worker: `runtime.onMessage` → relay (including `ff/badge`, applied to the sender's tab through `chrome.action`); the switch's changes (and the stored state at startup) → `applyToggle` |
-| `src/toggle.js` | pure + store | The on/off switch: `createToggle({store})` (`load`, `set`, `subscribe` to moves only), what a switch and the popup say (`switchView`, `popupStatus`), the global `OFF` badge, and `applyToggle`, the worker's one reaction (D04's hook) |
-| `popup.html`, `src/popup.js` | adapter | Toolbar popup: the switch, one line of status (the active tab's toolbar title when on), a link to the options |
+| `src/background.js` | adapter | Service worker: `runtime.onMessage` → relay (including `ff/badge`, applied to the sender's tab through `chrome.action`, and `ff/launcher`); the switch's changes → `applyToggle` with the launcher; the stored state at startup → the badge, then Doorman's state adopted; the one-minute alarm → a Doorman read |
+| `src/toggle.js` | pure + store | The on/off switch: `createToggle({store})` (`load`, `set`, `subscribe` to moves only), what a switch and the popup say (`switchView`, `popupStatus`), the global `OFF` badge, and `applyToggle`, the worker's one reaction (badge, then the launcher) |
+| `src/doorman.js` | pure (injected `fetch`, timers) | Doorman's HTTP client: `state`, `on`, `off` → `{ok, state}` / `{ok: false, error}`, never throws; `parseDoormanState` |
+| `src/launcher.js` | pure + store | What Doorman's state means: the stored snapshot (`snapshotOf`, `createLauncherStore` over `chrome.storage.local`), `isStarting`, `launcherHolds`, `adoption`, `optimisticStart`, `pollDelay`, the popup's `launcherLines` |
+| `src/launcher-control.js` | pure (injected) | The worker's Doorman logic: `switched` (a move: `POST /on`/`/off`, follow a start), `refresh` (read, store, adopt, follow), the adopted-change mark, the alarm |
+| `popup.html`, `src/popup.js` | adapter | Toolbar popup: the switch, one line of status (the active tab's toolbar title when on, *Starting FoulFilter…* while Doorman starts it), Doorman's ready/idle-stop line and note, a link to the options; asks the worker to read Doorman when opened |
 | `src/player-switch.js` | adapter (injected document) | The switch under the player: first child of `ytd-watch-flexy #below`, absolutely placed at the right of the title row (the title gets end padding as wide as the switch, so nothing moves down), closed shadow root, YouTube's `--yt-spec-*` colours; put back on each sync if YouTube removed it; removes a stale copy left by an earlier content script |
 | `options.html`, `src/options.js` | adapter | Options page and "Test connection" |
 | `src/content-loader.js` | adapter (classic) | Content script: loads `src/content.js` as a module |
 | `src/content.js` | adapter (module) | Content script entry point: hands the real browser to `content-app.js`; `localStorage.ffDebug = '1'` on YouTube logs every session event |
 | `src/content-app.js` | adapter (injected everything) | The wiring (W15): page watcher → session reducer → gate controller, censor controller, overlay, the under-player switch, badge and the heartbeat timer; one gate + censor controller per `<video>`; attaches the audio graph on the first `play` |
-| `src/session.js` | pure | The content script's reducer: page, heartbeat replies (generation- and sequence-tagged), settings, "Watch unfiltered", audio attach → state; derives the heartbeat cadence and request, the W13 gate input, censor mode, overlay and badge. Holds the failure policy (error tolerance, miniplayer mute) |
+| `src/session.js` | pure | The content script's reducer: page, heartbeat replies (generation- and sequence-tagged), settings, "Watch unfiltered", audio attach → state; derives the heartbeat cadence and request, the W13 gate input, censor mode, overlay and badge. Holds the failure policy (error tolerance, miniplayer mute), and the wait while Doorman starts the service |
 | `src/video-id.js` | pure | `https://www.youtube.com/watch?v=<id>` → the 11-character ID, anything else → null; `isVideoId` |
 | `src/page-state.js` | pure | Page events → `{phase: idle/leaving/watching, videoId, adShowing, hasVideoElement, generation}`; `shouldMute`, `isFilterable` |
 | `src/page.js` | adapter (injected DOM) | `watchPage({document, window, onChange})`: YouTube's navigation events, the `<video>`, `#movie_player.ad-showing`, pagehide → page-state events |
@@ -148,6 +201,7 @@ result back:
 | `cancelMessage({provider, videoId})` → `ff/cancel` | `DELETE /watch/{provider}/{id}` | `{ok: true, cancelled}` (404 → `cancelled: false`) |
 | `configMessage({serverUrl?})` → `ff/config` | `GET /config` (at `serverUrl` if given, else the saved one) | `{ok: true, config}` |
 | `badgeMessage({text, color, title})` → `ff/badge` | none: `chrome.action` badge text (≤ 4 characters), `#rrggbb` colour and tooltip on the sender's tab | `{ok: true}`; from a page with no tab, `invalid_request` |
+| `launcherMessage()` → `ff/launcher` | Doorman's `GET /state` (at the saved launcher URL), stored and adopted | `{ok: true, launcher: snapshot}`; `launcher: null` with launcher control off |
 
 Every failure is `{ok: false, error: {kind, status?, detail?}}` with `kind`
 one of `unreachable`, `timeout` (3 s), `http`, `bad_response`,
