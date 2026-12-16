@@ -17,7 +17,8 @@
  * @typedef {{ type: 'ff/cancel', provider: string, videoId: string }} CancelMessage
  * @typedef {{ type: 'ff/config', serverUrl: string | null }} ConfigMessage
  * @typedef {{ type: 'ff/badge', text: string, color: string, title: string }} BadgeMessage
- * @typedef {HeartbeatMessage | GetMessage | CancelMessage | ConfigMessage | BadgeMessage} Message
+ * @typedef {{ type: 'ff/launcher' }} LauncherMessage
+ * @typedef {HeartbeatMessage | GetMessage | CancelMessage | ConfigMessage | BadgeMessage | LauncherMessage} Message
  *
  * @typedef {{ ok: true, [key: string]: unknown } | Failure} Reply
  */
@@ -28,6 +29,7 @@ export const MessageType = Object.freeze({
   CANCEL: /** @type {'ff/cancel'} */ ('ff/cancel'),
   CONFIG: /** @type {'ff/config'} */ ('ff/config'),
   BADGE: /** @type {'ff/badge'} */ ('ff/badge'),
+  LAUNCHER: /** @type {'ff/launcher'} */ ('ff/launcher'),
 });
 
 /** The most characters a badge's text may have (Chrome shows about four). */
@@ -93,6 +95,19 @@ export function badgeMessage({ text, color, title }) {
 }
 
 /**
+ * Ask the service worker to read Doorman now (D04): the popup when it opens,
+ * a content script when a watch page opens and while the service starts. The
+ * worker stores what Doorman says (launcher.js), adopts an idle stop, and
+ * answers `{ ok: true, launcher: snapshot | null }`. It carries nothing: the
+ * address is the saved one, so a page cannot point the worker elsewhere.
+ *
+ * @returns {LauncherMessage}
+ */
+export function launcherMessage() {
+  return { type: MessageType.LAUNCHER };
+}
+
+/**
  * Whether a runtime message is addressed to this protocol at all. The worker
  * leaves anything else alone.
  *
@@ -135,6 +150,10 @@ export function parseMessage(raw) {
       return invalid('serverUrl must be a string or null.');
     }
     return { ok: true, message: configMessage({ serverUrl: raw.serverUrl ?? null }) };
+  }
+
+  if (raw.type === MessageType.LAUNCHER) {
+    return { ok: true, message: launcherMessage() };
   }
 
   if (raw.type === MessageType.BADGE) {

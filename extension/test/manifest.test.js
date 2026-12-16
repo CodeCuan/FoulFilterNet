@@ -72,8 +72,8 @@ describe('manifest.json', () => {
     assert.equal(manifest.version, JSON.parse(read('package.json')).version);
   });
 
-  it('asks for storage and nothing else', () => {
-    assert.deepEqual(manifest.permissions, ['storage']);
+  it('asks for storage, and alarms for the periodic Doorman check (D04), and nothing else', () => {
+    assert.deepEqual(manifest.permissions, ['storage', 'alarms']);
   });
 
   it('has host access to YouTube', () => {
@@ -84,8 +84,12 @@ describe('manifest.json', () => {
     assert.ok(manifest.host_permissions.includes('http://localhost:8000/*'));
   });
 
+  it('has host access to the default launcher, Doorman (D04)', () => {
+    assert.ok(manifest.host_permissions.includes('http://localhost:8001/*'));
+  });
+
   it('has no other host access at install', () => {
-    assert.equal(manifest.host_permissions.length, 2);
+    assert.equal(manifest.host_permissions.length, 3);
   });
 
   it('can ask for any http(s) origin at run time, for a custom server URL', () => {
@@ -141,6 +145,10 @@ describe('popup page', () => {
     assert.match(html, /role="switch"/);
   });
 
+  it('has a line for Doorman\'s note (D04)', () => {
+    assert.match(html, /id="note"/);
+  });
+
   it('is not web accessible', () => {
     assert.equal(isWebAccessible(page), false);
   });
@@ -167,6 +175,10 @@ describe('service worker', () => {
 
   it('registers its message listener at the top level', () => {
     assert.match(read(manifest.background.service_worker), /^chrome\.runtime\.onMessage\.addListener\(/m);
+  });
+
+  it('registers its alarm listener at the top level, so the periodic Doorman check wakes a stopped worker', () => {
+    assert.match(read(manifest.background.service_worker), /^chrome\.alarms\.onAlarm\.addListener\(/m);
   });
 });
 
@@ -291,9 +303,9 @@ describe('sources', () => {
     }
   });
 
-  it('no source module fetches except the api-client (the service worker relays)', () => {
+  it('no source module fetches except the two clients (the service worker relays)', () => {
     for (const path of filesUnder('src').filter((p) => p.endsWith('.js'))) {
-      if (path === 'src/api-client.js' || path === 'src/background.js') continue;
+      if (['src/api-client.js', 'src/doorman.js', 'src/background.js'].includes(path)) continue;
       assert.doesNotMatch(read(path), /\bfetch\(/, path);
     }
   });

@@ -12,19 +12,21 @@ import {
   isFromExtension,
   isProtocolMessage,
   isReply,
+  launcherMessage,
   parseMessage,
 } from '../src/protocol.js';
 
 const VIDEO = { provider: 'youtube', videoId: 'YwARwww5aFo' };
 
 describe('MessageType', () => {
-  it('names the five messages', () => {
+  it('names the six messages', () => {
     assert.deepEqual({ ...MessageType }, {
       HEARTBEAT: 'ff/heartbeat',
       GET: 'ff/get',
       CANCEL: 'ff/cancel',
       CONFIG: 'ff/config',
       BADGE: 'ff/badge',
+      LAUNCHER: 'ff/launcher',
     });
   });
 
@@ -274,5 +276,23 @@ describe('createMessenger', () => {
 
   it('names the extension kind "extension"', () => {
     assert.equal(EXTENSION_ERROR, 'extension');
+  });
+});
+
+describe('the launcher message (D04)', () => {
+  it('is just its type', () => {
+    assert.deepEqual(launcherMessage(), { type: 'ff/launcher' });
+  });
+
+  it('parses', () => {
+    assert.deepEqual(parseMessage({ type: 'ff/launcher' }), { ok: true, message: { type: 'ff/launcher' } });
+  });
+
+  it('drops anything else it carries', () => {
+    assert.deepEqual(parseMessage({ type: 'ff/launcher', url: 'http://evil' }).message, { type: 'ff/launcher' });
+  });
+
+  it('is a protocol message', () => {
+    assert.equal(isProtocolMessage(launcherMessage()), true);
   });
 });

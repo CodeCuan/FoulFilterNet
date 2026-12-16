@@ -26,9 +26,18 @@ import { DEFAULT_SETTINGS, normaliseServerUrl } from './settings.js';
  * @param {typeof setTimeout} [dependencies.setTimeout]
  * @param {typeof clearTimeout} [dependencies.clearTimeout]
  * @param {ActionLike} [dependencies.action]  `chrome.action`, for `ff/badge`.
+ * @param {() => Promise<unknown>} [dependencies.refreshLauncher]  launcher-control.js's `refresh`, for `ff/launcher`.
  * @returns {{ handle: (raw: unknown, sender?: unknown) => Promise<Reply> }}
  */
-export function createRelay({ loadSettings, fetch, timeoutMs = DEFAULT_TIMEOUT_MS, setTimeout, clearTimeout, action }) {
+export function createRelay({
+  loadSettings,
+  fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  setTimeout,
+  clearTimeout,
+  action,
+  refreshLauncher,
+}) {
   /** @param {string} serverUrl */
   const clientFor = (serverUrl) => createApiClient({ serverUrl, fetch, timeoutMs, setTimeout, clearTimeout });
 
@@ -80,6 +89,13 @@ export function createRelay({ loadSettings, fetch, timeoutMs = DEFAULT_TIMEOUT_M
     try {
       if (message.type === MessageType.BADGE) {
         return await showBadge(message, sender);
+      }
+
+      if (message.type === MessageType.LAUNCHER) {
+        if (!refreshLauncher) {
+          return failureReply(EXTENSION_ERROR, 'The launcher is not available.');
+        }
+        return { ok: true, launcher: (await refreshLauncher()) ?? null };
       }
 
       if (message.type === MessageType.CONFIG && message.serverUrl !== null) {

@@ -18,6 +18,9 @@
       button[aria-checked='true'] .knob { left: 1.1rem; }
       button:disabled { cursor: default; opacity: 0.6; }
       #status { margin: 0.6rem 0 0; opacity: 0.8; }
+      #launcher, #note { margin: 0.3rem 0 0; opacity: 0.8; }
+      #note { font-size: 0.9em; }
+      [hidden] { display: none; }
       #options { display: inline-block; margin-top: 0.6rem; font-size: 0.9em; }
     </style>
   </head>
@@ -30,6 +33,8 @@
       </button>
     </div>
     <p id="status" role="status" aria-live="polite"></p>
+    <p id="launcher" hidden></p>
+    <p id="note" hidden></p>
     <a href="#" id="options">Options</a>
     <script type="module" src="src/popup.js"></script>
   </body>

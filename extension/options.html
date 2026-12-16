@@ -34,6 +34,15 @@
       <p class="hint">Usually http://localhost:8000. Another address asks Chrome for permission to reach it.</p>
       <p class="field-message" data-for="serverUrl"></p>
 
+      <label class="inline"><input type="checkbox" name="launcherEnabled" /> Switch FoulFilterNet on and off with Doorman</label>
+      <p class="hint">The On/Off switch also starts and stops FoulFilterNet's container through Doorman, the launcher. Turn this off if you run FoulFilterNet yourself (natively, or a container you start by hand).</p>
+      <p class="field-message" data-for="launcherEnabled"></p>
+
+      <label for="launcherUrl">Launcher (Doorman) URL</label>
+      <input type="text" id="launcherUrl" name="launcherUrl" spellcheck="false" autocomplete="off" />
+      <p class="hint">Usually http://localhost:8001. Another address asks Chrome for permission to reach it.</p>
+      <p class="field-message" data-for="launcherUrl"></p>
+
       <label for="censorMethod">Censor method</label>
       <select id="censorMethod" name="censorMethod">
         <option value="silence">Silence</option>

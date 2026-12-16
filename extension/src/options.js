@@ -20,6 +20,8 @@ function fill(settings) {
   fields.censorMethod.value = settings.censorMethod;
   fields.failPolicy.value = settings.failPolicy;
   fields.offsetMs.value = String(settings.offsetMs);
+  fields.launcherEnabled.checked = settings.launcherEnabled;
+  fields.launcherUrl.value = settings.launcherUrl;
 }
 
 function read() {
@@ -29,6 +31,8 @@ function read() {
     censorMethod: fields.censorMethod.value,
     failPolicy: fields.failPolicy.value,
     offsetMs: fields.offsetMs.value,
+    launcherEnabled: fields.launcherEnabled.checked,
+    launcherUrl: fields.launcherUrl.value,
   };
 }
 
@@ -51,18 +55,21 @@ function showReport(level, lines) {
 }
 
 /**
- * Ask for access to a non-default server. Must be the first asynchronous step
- * of a click handler: chrome.permissions.request needs the user gesture.
+ * Ask for access to non-default addresses (the server's, Doorman's), in one
+ * request. Must be the first asynchronous step of a click handler:
+ * chrome.permissions.request needs the user gesture, and a second request
+ * after the first's await would no longer have it.
  *
- * @param {string} serverUrl  Already validated.
+ * @param {string[]} urls  Already validated.
  * @returns {Promise<boolean>}
  */
-async function ensureAccess(serverUrl) {
-  if (!needsOptionalPermission(serverUrl)) {
+async function ensureAccess(urls) {
+  const origins = [...new Set(urls.filter(needsOptionalPermission).map((url) => /** @type {string} */ (originPattern(url))))];
+  if (origins.length === 0) {
     return true;
   }
   try {
-    return await chrome.permissions.request({ origins: [/** @type {string} */ (originPattern(serverUrl))] });
+    return await chrome.permissions.request({ origins });
   } catch {
     return false;
   }
@@ -76,8 +83,11 @@ form.addEventListener('submit', async (event) => {
     showReport('error', ['Not saved: fix the fields marked above.']);
     return;
   }
-  if (!(await ensureAccess(checked.settings.serverUrl))) {
-    showReport('error', [`Not saved: Chrome was not allowed to reach ${checked.settings.serverUrl}.`]);
+  const { serverUrl, launcherUrl, launcherEnabled } = checked.settings;
+  // Doorman's address only matters while launcher control is on; asking for it otherwise would be noise.
+  const urls = launcherEnabled ? [serverUrl, launcherUrl] : [serverUrl];
+  if (!(await ensureAccess(urls))) {
+    showReport('error', [`Not saved: Chrome was not allowed to reach ${urls.join(' and ')}.`]);
     return;
   }
   const saved = await store.save(checked.settings);
@@ -94,7 +104,7 @@ testButton.addEventListener('click', async () => {
     return;
   }
   const serverUrl = checked.settings.serverUrl;
-  if (!(await ensureAccess(serverUrl))) {
+  if (!(await ensureAccess([serverUrl]))) {
     showReport('error', [`Chrome was not allowed to reach ${serverUrl}.`]);
     return;
   }

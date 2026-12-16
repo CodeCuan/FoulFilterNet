@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CENSOR_METHODS,
+  DEFAULT_LAUNCHER_URL,
   DEFAULT_SERVER_URL,
   DEFAULT_SETTINGS,
   FAIL_POLICIES,
@@ -10,6 +11,7 @@ import {
   createSettingsStore,
   mergeSettings,
   needsOptionalPermission,
+  normaliseLauncherUrl,
   normaliseServerUrl,
   normaliseSettings,
   originPattern,
@@ -37,14 +39,28 @@ describe('DEFAULT_SETTINGS', () => {
     assert.equal(DEFAULT_SETTINGS.offsetMs, 0);
   });
 
-  it('has exactly the five fields', () => {
+  it('has exactly the seven fields', () => {
     assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [
       'censorMethod',
       'enabled',
       'failPolicy',
+      'launcherEnabled',
+      'launcherUrl',
       'offsetMs',
       'serverUrl',
     ]);
+  });
+
+  it('points at Doorman on localhost:8001 (D04)', () => {
+    assert.equal(DEFAULT_SETTINGS.launcherUrl, 'http://localhost:8001');
+  });
+
+  it('uses the exported default launcher URL', () => {
+    assert.equal(DEFAULT_SETTINGS.launcherUrl, DEFAULT_LAUNCHER_URL);
+  });
+
+  it('lets Doorman switch the service by default', () => {
+    assert.equal(DEFAULT_SETTINGS.launcherEnabled, true);
   });
 
   it('is frozen', () => {
@@ -241,6 +257,52 @@ describe('needsOptionalPermission', () => {
   it('is false for an unusable URL (nothing to ask for)', () => {
     assert.equal(needsOptionalPermission('nope'), false);
   });
+
+  it('is false for the default launcher (granted at install)', () => {
+    assert.equal(needsOptionalPermission('http://localhost:8001'), false);
+  });
+
+  it('is true for a launcher on another port', () => {
+    assert.equal(needsOptionalPermission('http://localhost:8002'), true);
+  });
+});
+
+describe('normaliseLauncherUrl', () => {
+  it('accepts the default unchanged', () => {
+    assert.deepEqual(normaliseLauncherUrl('http://localhost:8001'), {
+      ok: true,
+      url: 'http://localhost:8001',
+      warning: null,
+    });
+  });
+
+  it('drops trailing slashes', () => {
+    assert.equal(normaliseLauncherUrl('http://localhost:8001//').url, 'http://localhost:8001');
+  });
+
+  it('refuses another scheme', () => {
+    assert.equal(normaliseLauncherUrl('ftp://localhost:8001').ok, false);
+  });
+
+  it('names the launcher in its errors', () => {
+    assert.match(normaliseLauncherUrl('').error, /launcher/i);
+  });
+
+  it('gives Doorman\'s default as the example', () => {
+    assert.match(normaliseLauncherUrl('').error, /localhost:8001/);
+  });
+
+  it('refuses a query', () => {
+    assert.equal(normaliseLauncherUrl('http://localhost:8001/?x=1').ok, false);
+  });
+
+  it('warns about a host Doorman does not answer on', () => {
+    assert.match(normaliseLauncherUrl('http://10.0.0.5:8001').warning, /Doorman/);
+  });
+
+  it('does not warn about 127.0.0.1', () => {
+    assert.equal(normaliseLauncherUrl('http://127.0.0.1:8001').warning, null);
+  });
 });
 
 describe('validateSettings', () => {
@@ -280,6 +342,8 @@ describe('validateSettings', () => {
       censorMethod: 'bleep',
       failPolicy: 'closed',
       offsetMs: -120,
+      launcherUrl: 'http://127.0.0.1:9001',
+      launcherEnabled: false,
     };
     assert.deepEqual(validateSettings(input).settings, input);
   });
@@ -413,14 +477,52 @@ describe('validateSettings', () => {
   });
 
   it('reports every bad field at once', () => {
-    const result = validateSettings({ serverUrl: 'x', enabled: 'y', censorMethod: 'z', failPolicy: 'w', offsetMs: 'v' });
+    const result = validateSettings({
+      serverUrl: 'x',
+      enabled: 'y',
+      censorMethod: 'z',
+      failPolicy: 'w',
+      offsetMs: 'v',
+      launcherUrl: 'u',
+      launcherEnabled: 't',
+    });
     assert.deepEqual(Object.keys(result.errors).sort(), [
       'censorMethod',
       'enabled',
       'failPolicy',
+      'launcherEnabled',
+      'launcherUrl',
       'offsetMs',
       'serverUrl',
     ]);
+  });
+
+  it('normalises the launcher URL', () => {
+    assert.equal(validateSettings({ launcherUrl: 'http://localhost:8002/' }).settings.launcherUrl, 'http://localhost:8002');
+  });
+
+  it('keeps the fallback launcher URL when it refuses one', () => {
+    assert.equal(validateSettings({ launcherUrl: 'ftp://x' }).settings.launcherUrl, DEFAULT_LAUNCHER_URL);
+  });
+
+  it('passes a launcher URL warning through', () => {
+    assert.ok(validateSettings({ launcherUrl: 'http://10.0.0.5:8001' }).warnings.launcherUrl);
+  });
+
+  it('turns launcher control off', () => {
+    assert.equal(validateSettings({ launcherEnabled: false }).settings.launcherEnabled, false);
+  });
+
+  it('refuses a launcherEnabled that is not a boolean', () => {
+    assert.ok(validateSettings({ launcherEnabled: 'no' }).errors.launcherEnabled);
+  });
+
+  it('reads settings stored before D04 with Doorman on at its default', () => {
+    const old = { serverUrl: 'http://localhost:8000', enabled: true, censorMethod: 'silence', failPolicy: 'closed', offsetMs: 0 };
+    assert.deepEqual(
+      [normaliseSettings(old).launcherEnabled, normaliseSettings(old).launcherUrl],
+      [true, DEFAULT_LAUNCHER_URL],
+    );
   });
 
   it('keeps the good fields when another is bad', () => {

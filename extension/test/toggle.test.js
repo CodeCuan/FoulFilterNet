@@ -250,4 +250,21 @@ describe('toggle: applyToggle (the service worker side)', () => {
     const action = { setBadgeText: refuse, setBadgeBackgroundColor: refuse, setTitle: refuse };
     await assert.doesNotReject(applyToggle({ enabled: false, action }));
   });
+
+  it('hands the move to the launcher (D04: Doorman)', async () => {
+    const seen = [];
+    await applyToggle({ enabled: true, action: fakeAction(), launcher: { switched: async (e) => seen.push(e) } });
+    assert.deepEqual(seen, [true]);
+  });
+
+  it('hands it over with no toolbar button too', async () => {
+    const seen = [];
+    await applyToggle({ enabled: false, action: undefined, launcher: { switched: async (e) => seen.push(e) } });
+    assert.deepEqual(seen, [false]);
+  });
+
+  it('never rejects when the launcher fails', async () => {
+    const launcher = { switched: async () => Promise.reject(new Error('no')) };
+    await assert.doesNotReject(applyToggle({ enabled: true, action: fakeAction(), launcher }));
+  });
 });

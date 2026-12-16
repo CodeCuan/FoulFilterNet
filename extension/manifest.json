@@ -3,8 +3,8 @@
   "name": "FoulFilter",
   "version": "0.1.0",
   "description": "Silences or bleeps profanity in YouTube videos as they play, using a local FoulFilterNet service.",
-  "permissions": ["storage"],
-  "host_permissions": ["*://www.youtube.com/*", "http://localhost:8000/*"],
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["*://www.youtube.com/*", "http://localhost:8000/*", "http://localhost:8001/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "src/background.js",

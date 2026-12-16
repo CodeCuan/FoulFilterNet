@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRelay } from '../src/relay.js';
-import { cancelMessage, configMessage, getMessage, heartbeatMessage } from '../src/protocol.js';
+import { cancelMessage, configMessage, getMessage, heartbeatMessage, launcherMessage } from '../src/protocol.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 
 const VIDEO = { provider: 'youtube', videoId: 'YwARwww5aFo' };
@@ -185,5 +185,39 @@ describe('relay', () => {
     const { handle } = relay();
     const reply = await handle(heartbeatMessage({ ...VIDEO, position: 3 }));
     assert.deepEqual(structuredClone(reply), reply);
+  });
+});
+
+describe('relay: ff/launcher (D04)', () => {
+  const SNAPSHOT = Object.freeze({ reachable: true, desired: 'on', container: 'starting', ready: false, detail: null, idleStopAt: null, error: null, at: 1 });
+  const withLauncher = (refreshLauncher) =>
+    createRelay({ loadSettings: async () => DEFAULT_SETTINGS, fetch: async () => json(500), refreshLauncher });
+
+  it('reads Doorman and answers with the snapshot', async () => {
+    const r = withLauncher(async () => SNAPSHOT);
+    assert.deepEqual(await r.handle(launcherMessage()), { ok: true, launcher: SNAPSHOT });
+  });
+
+  it('answers null when launcher control is off', async () => {
+    const r = withLauncher(async () => null);
+    assert.deepEqual(await r.handle(launcherMessage()), { ok: true, launcher: null });
+  });
+
+  it('calls no FoulFilterNet endpoint', async () => {
+    const { handle, calls } = relay();
+    await handle(launcherMessage());
+    assert.deepEqual(calls, []);
+  });
+
+  it('is an extension failure without a launcher', async () => {
+    const { handle } = relay();
+    assert.equal((await handle(launcherMessage())).error.kind, 'extension');
+  });
+
+  it('is an extension failure when the launcher throws', async () => {
+    const r = withLauncher(async () => {
+      throw new Error('x');
+    });
+    assert.equal((await r.handle(launcherMessage())).error.kind, 'extension');
   });
 });

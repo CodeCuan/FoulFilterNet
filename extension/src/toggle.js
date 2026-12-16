@@ -5,9 +5,10 @@
 // chrome.storage is the single truth and onChanged keeps them in step. The
 // content script reacts to the setting itself (session.js: off is no
 // heartbeats, no overlay, no hold, sound open). The service worker reacts in
-// applyToggle, and that is where D04 hangs Doorman (`POST /on`, `POST /off`):
-// the worker sees every change whichever switch made it, and only the worker
-// may fetch, because a content script's requests carry youtube.com's origin.
+// applyToggle, which hands the move to D04's launcher (launcher-control.js:
+// `POST /on`, `POST /off` to Doorman): the worker sees every change whichever
+// switch made it, and only the worker may fetch, because a content script's
+// requests carry youtube.com's origin.
 //
 // Pure apart from what it is handed.
 
@@ -103,23 +104,35 @@ export function createToggle({ store }) {
 }
 
 /**
- * What the service worker does when the switch is read or moves: the global
- * badge. Never rejects; a toolbar that refuses changes nothing else.
+ * What the service worker does when the switch moves: the global badge, and
+ * (D04) the launcher, which switches the service on or off through Doorman.
+ * Never rejects; a toolbar that refuses changes nothing else, and an
+ * unreachable Doorman leaves the switch working as before.
  *
- * @param {{ enabled: boolean, action: ActionLike | undefined }} options
+ * The worker also calls this with the stored state at startup, without a
+ * launcher: reading the switch is not moving it, so nothing is sent to
+ * Doorman then (the worker reads Doorman's state instead).
+ *
+ * @param {{ enabled: boolean, action: ActionLike | undefined, launcher?: { switched(enabled: boolean): Promise<unknown> } }} options
  */
-export async function applyToggle({ enabled, action }) {
-  if (!action) return;
+export async function applyToggle({ enabled, action, launcher }) {
   const badge = globalBadge(enabled);
   await Promise.all([
+    ...(action
+      ? [
+          Promise.resolve()
+            .then(() => action.setBadgeText(/** @type {any} */ ({ text: badge.text })))
+            .catch(() => {}),
+          Promise.resolve()
+            .then(() => action.setBadgeBackgroundColor(/** @type {any} */ ({ color: badge.color })))
+            .catch(() => {}),
+          Promise.resolve()
+            .then(() => action.setTitle(/** @type {any} */ ({ title: badge.title })))
+            .catch(() => {}),
+        ]
+      : []),
     Promise.resolve()
-      .then(() => action.setBadgeText(/** @type {any} */ ({ text: badge.text })))
-      .catch(() => {}),
-    Promise.resolve()
-      .then(() => action.setBadgeBackgroundColor(/** @type {any} */ ({ color: badge.color })))
-      .catch(() => {}),
-    Promise.resolve()
-      .then(() => action.setTitle(/** @type {any} */ ({ title: badge.title })))
+      .then(() => launcher?.switched(enabled))
       .catch(() => {}),
   ]);
 }

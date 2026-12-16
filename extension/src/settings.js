@@ -14,6 +14,8 @@
  * @property {CensorMethod} censorMethod  How a Hit is rendered live.
  * @property {FailPolicy} failPolicy  What happens when a video cannot be filtered. V1 has one answer.
  * @property {number} offsetMs  Shifts every Hit by this many milliseconds (positive = later), an integer in ±MAX_OFFSET_MS.
+ * @property {string} launcherUrl  Base URL of Doorman, the launcher that starts and stops the service's container (D04).
+ * @property {boolean} launcherEnabled  The switch also switches the service on and off through Doorman.
  *
  * @typedef {Partial<Record<keyof Settings, string>>} FieldMessages
  *
@@ -25,6 +27,9 @@
  */
 
 export const DEFAULT_SERVER_URL = 'http://localhost:8000';
+
+/** Doorman's address (docs/06-doorman-plan.md); the manifest grants it at install, like the service's. */
+export const DEFAULT_LAUNCHER_URL = 'http://localhost:8001';
 
 /** The largest offset, either way, in milliseconds. The padding is 150/250 ms; this is an escape hatch. */
 export const MAX_OFFSET_MS = 500;
@@ -38,7 +43,7 @@ export const FAIL_POLICIES = Object.freeze(['closed']);
 /** The one chrome.storage key everything lives under. */
 export const STORAGE_KEY = 'settings';
 
-/** Host names the service answers on: its AllowedHosts is `localhost;127.0.0.1;[::1]`. */
+/** Host names the service answers on: its AllowedHosts is `localhost;127.0.0.1;[::1]` (Doorman's is a subset). */
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** @type {Readonly<Settings>} */
@@ -48,6 +53,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   censorMethod: 'silence',
   failPolicy: 'closed',
   offsetMs: 0,
+  launcherUrl: DEFAULT_LAUNCHER_URL,
+  // On by default because the plan's set-up is the container behind Doorman.
+  // Someone running FoulFilterNet natively without Doorman loses nothing: an
+  // unreachable Doorman leaves the switch working as it did before D04.
+  launcherEnabled: true,
 });
 
 /**
@@ -62,8 +72,28 @@ export const DEFAULT_SETTINGS = Object.freeze({
  * @returns {{ ok: true, url: string, warning: string | null } | { ok: false, error: string }}
  */
 export function normaliseServerUrl(value) {
+  return normaliseUrl(value, { name: 'server URL', example: DEFAULT_SERVER_URL, service: 'FoulFilterNet' });
+}
+
+/**
+ * Normalise Doorman's URL, by the same rules as the server's: Doorman's
+ * AllowedHosts is `localhost;127.0.0.1`, so another host earns the same warning.
+ *
+ * @param {unknown} value
+ * @returns {{ ok: true, url: string, warning: string | null } | { ok: false, error: string }}
+ */
+export function normaliseLauncherUrl(value) {
+  return normaliseUrl(value, { name: 'launcher URL', example: DEFAULT_LAUNCHER_URL, service: 'Doorman' });
+}
+
+/**
+ * @param {unknown} value
+ * @param {{ name: string, example: string, service: string }} what
+ * @returns {{ ok: true, url: string, warning: string | null } | { ok: false, error: string }}
+ */
+function normaliseUrl(value, { name, example, service }) {
   if (typeof value !== 'string' || value.trim() === '') {
-    return { ok: false, error: 'Enter the server URL, for example http://localhost:8000.' };
+    return { ok: false, error: `Enter the ${name}, for example ${example}.` };
   }
 
   /** @type {URL} */
@@ -71,24 +101,25 @@ export function normaliseServerUrl(value) {
   try {
     url = new URL(value.trim());
   } catch {
-    return { ok: false, error: 'Not a URL. Enter it in full, for example http://localhost:8000.' };
+    return { ok: false, error: `Not a URL. Enter it in full, for example ${example}.` };
   }
 
+  const The = `The ${name}`;
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return { ok: false, error: 'The server URL must start with http:// or https://.' };
+    return { ok: false, error: `${The} must start with http:// or https://.` };
   }
   if (url.username !== '' || url.password !== '') {
-    return { ok: false, error: 'The server URL must not contain a user name or password.' };
+    return { ok: false, error: `${The} must not contain a user name or password.` };
   }
   if (url.search !== '' || url.hash !== '' || /[?#]/.test(value)) {
-    return { ok: false, error: 'The server URL must not contain a query (?) or fragment (#).' };
+    return { ok: false, error: `${The} must not contain a query (?) or fragment (#).` };
   }
 
   const path = url.pathname.replace(/\/+$/, '');
   const normalised = `${url.protocol}//${url.host}${path}`;
   const warning = LOCAL_HOSTS.has(url.hostname)
     ? null
-    : `FoulFilterNet only answers on localhost, 127.0.0.1 or [::1]; ${url.hostname} will be refused unless you changed AllowedHosts.`;
+    : `${service} only answers on localhost, 127.0.0.1 or [::1]; ${url.hostname} will be refused unless you changed AllowedHosts.`;
 
   return { ok: true, url: normalised, warning };
 }
@@ -110,15 +141,16 @@ export function originPattern(serverUrl) {
 }
 
 /**
- * Whether reaching this server URL needs a runtime permission: true for any
- * origin other than the default, which the manifest grants at install.
+ * Whether reaching this URL (the server's or Doorman's) needs a runtime
+ * permission: true for any origin other than the two defaults, which the
+ * manifest grants at install.
  *
- * @param {string} serverUrl
+ * @param {string} url
  * @returns {boolean}
  */
-export function needsOptionalPermission(serverUrl) {
-  const pattern = originPattern(serverUrl);
-  return pattern !== null && pattern !== originPattern(DEFAULT_SERVER_URL);
+export function needsOptionalPermission(url) {
+  const pattern = originPattern(url);
+  return pattern !== null && pattern !== originPattern(DEFAULT_SERVER_URL) && pattern !== originPattern(DEFAULT_LAUNCHER_URL);
 }
 
 /**
@@ -159,6 +191,26 @@ export function validateSettings(input, fallback = DEFAULT_SETTINGS) {
       settings.enabled = source.enabled;
     } else {
       errors.enabled = 'enabled must be true or false.';
+    }
+  }
+
+  if ('launcherUrl' in source) {
+    const result = normaliseLauncherUrl(source.launcherUrl);
+    if (result.ok) {
+      settings.launcherUrl = result.url;
+      if (result.warning) {
+        warnings.launcherUrl = result.warning;
+      }
+    } else {
+      errors.launcherUrl = result.error;
+    }
+  }
+
+  if ('launcherEnabled' in source) {
+    if (typeof source.launcherEnabled === 'boolean') {
+      settings.launcherEnabled = source.launcherEnabled;
+    } else {
+      errors.launcherEnabled = 'launcherEnabled must be true or false.';
     }
   }
 
