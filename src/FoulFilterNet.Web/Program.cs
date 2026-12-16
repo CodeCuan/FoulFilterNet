@@ -10,6 +10,7 @@ using FoulFilterNet.Transcription;
 using FoulFilterNet.Watch;
 using FoulFilterNet.Web;
 using FoulFilterNet.Web.Endpoints;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 // Composition root.
@@ -34,6 +35,10 @@ builder.Services.AddSmartCut(builder.Configuration);
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
 );
+
+// /activity's clock: the same TimeProvider Watch uses, so tests can fake both.
+builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<ActivityClock>();
 
 builder.Services.AddSingleton<JobEventFanOut>();
 builder.Services.AddSingleton<JobManager>();
@@ -219,6 +224,8 @@ if (CrashTrace.IsEnabled)
 LegacyEnvironmentVariables.WarnAboutRetiredVariables(app.Logger);
 DevFileProvider.WarnIfEnabled(devFiles, app.Logger);
 
+// First, so the middleware it adds sees every request that follows.
+app.MapActivity();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapUserInterface();
 app.MapJobEndpoints();

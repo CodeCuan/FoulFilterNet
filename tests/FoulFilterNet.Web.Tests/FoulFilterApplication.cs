@@ -22,8 +22,10 @@ namespace FoulFilterNet.Web.Tests;
 /// "damn".
 /// </para>
 /// </summary>
-internal sealed class FoulFilterApplication(int maxUploadMegabytes = 4096)
-    : WebApplicationFactory<Program>
+internal sealed class FoulFilterApplication(
+    int maxUploadMegabytes = 4096,
+    TimeProvider? time = null
+) : WebApplicationFactory<Program>
 {
     private readonly TempDirectory _data = new();
 
@@ -64,6 +66,13 @@ internal sealed class FoulFilterApplication(int maxUploadMegabytes = 4096)
             services.AddSingleton<IAudioPreparer>(new StubAudioPreparer());
             services.RemoveAll<IWhisperEngine>();
             services.AddSingleton<IWhisperEngine>(Engine);
+
+            // Opt-in: a frozen clock would also freeze Watch's waits and expiry.
+            if (time is not null)
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(time);
+            }
         });
     }
 

@@ -108,6 +108,35 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
+    /// Whether any session is still making its video safe: held, not expired,
+    /// and not in a terminal state. A complete session is kept for
+    /// <see cref="WatchOptions.CompletedRetention"/> but holds no work, and a
+    /// working one past <see cref="WatchOptions.IdleTimeout"/> is cancelled at
+    /// the next sweep or heartbeat, so neither counts. This is what
+    /// <c>/activity</c> calls busy, and what keeps Doorman from stopping the
+    /// container mid-video.
+    /// </summary>
+    public bool IsWorking
+    {
+        get
+        {
+            var now = _time.GetUtcNow();
+            lock (_gate)
+            {
+                foreach (var session in _sessions.Values)
+                {
+                    if (!session.State.IsTerminal() && !session.IsExpired(now, _options))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
     /// The extension is watching <paramref name="video"/> with its playhead at
     /// <paramref name="positionSeconds"/>: record it, starting a session if
     /// there is none (or the one there has expired), and return the snapshot.
