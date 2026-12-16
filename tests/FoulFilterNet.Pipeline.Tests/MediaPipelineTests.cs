@@ -1046,7 +1046,7 @@ public sealed class WhenTheJobRequestIsNull : IDisposable
 }
 
 /// <summary>
-/// X03: a Hit on the Priority Word List is grown backward to 0.8 s and padded
+/// X03: a Hit on the Priority Word List is grown backward to 0.64 s and padded
 /// 0.25 s / 0.5 s; every other Hit keeps the default 0.15 s / 0.25 s.
 /// </summary>
 public sealed class WhenAJobFindsAPriorityWord : IDisposable
@@ -1072,10 +1072,10 @@ public sealed class WhenAJobFindsAPriorityWord : IDisposable
     public void PadsTheOrdinaryHitAsBefore() =>
         (_summary.Hits[0].Start, _summary.Hits[0].End).ShouldBe((0.85, 1.75));
 
-    // 4.4 - 0.8 - 0.25
+    // 4.4 - 0.64 - 0.25
     [Fact]
     public void GrowsTheShortPriorityHitBackwardAndPadsIt() =>
-        _summary.Hits[1].Start.ShouldBe(3.35, 0.001);
+        _summary.Hits[1].Start.ShouldBe(3.51, 0.001);
 
     [Fact]
     public void PadsThePriorityHitsEndByHalfASecond() => _summary.Hits[1].End.ShouldBe(4.9, 0.001);
@@ -1137,10 +1137,10 @@ public sealed class WhenSmartCutNarrowsAPriorityHit : IDisposable
 
     public void Dispose() => _harness.Dispose();
 
-    // 3.6 - 0.8 - 0.25: the model's window is still a priority word's.
+    // 3.6 - 0.64 - 0.25: the model's window is still a priority word's.
     [Fact]
     public void GrowsTheModelsWindowToTheMinimumBeforePadding() =>
-        _summary.Hits[0].Start.ShouldBe(2.55, 0.001);
+        _summary.Hits[0].Start.ShouldBe(2.71, 0.001);
 
     [Fact]
     public void PadsItsEndAsAPriorityWord() => _summary.Hits[0].End.ShouldBe(4.1, 0.001);

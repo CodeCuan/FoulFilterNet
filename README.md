@@ -98,10 +98,10 @@ default**.
 **Hits on priority words are cut wider.** Word timestamps under crosstalk are
 loose — a masked word can collapse to a 10 ms point up to 0.47 s after it was
 spoken — so a Hit whose phrase is a priority word is grown backward from its
-reported end to at least 0.8 s (`Transcription:PriorityMinimumCutSeconds`) and
+reported end to at least 0.64 s (`Transcription:PriorityMinimumCutSeconds`) and
 then padded 0.25 s before and 0.5 s after (`Transcription:PriorityPaddingPre`
 and `PriorityPaddingPost`), instead of the usual 0.15 s / 0.25 s. A typical
-F-word cut is about 1.5 s long rather than 0.8 s. Every other word keeps the
+F-word cut is about 1.4 s long rather than 0.8 s. Every other word keeps the
 ordinary padding, so nothing else about your output changes.
 
 **The five tuning numbers are configuration**, in the same `Transcription`
@@ -580,7 +580,7 @@ instead.
 | `Transcription:PriorityWordsPath` | blank (`<data>/priority_words.txt`, else the built-in list) | — |
 | `Transcription:PriorityPaddingPre` | `0.25` seconds | — |
 | `Transcription:PriorityPaddingPost` | `0.5` seconds | — |
-| `Transcription:PriorityMinimumCutSeconds` | `0.8` seconds | — |
+| `Transcription:PriorityMinimumCutSeconds` | `0.64` seconds (`0.8` covers the worst crosstalk case measured, at the cost of a wider cut) | — |
 | `Transcription:PrioritySubWindowSeconds` | `5.0` seconds | — |
 | `Transcription:PrioritySubWindowStepSeconds` | `2.5` seconds | — |
 | `Storage:DataDirectory` | blank (per-user folder) | `DATA_DIR` |

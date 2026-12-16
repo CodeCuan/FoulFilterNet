@@ -48,9 +48,9 @@ public class WhenWatchingWithPriorityPadding
         _hits.Count.ShouldBe(2);
     }
 
-    // 10.01 - 0.8 - 0.25
+    // 10.01 - 0.64 - 0.25
     [Fact]
-    public void GrowsTheShortPriorityHitBackwardAndPadsIt() => _hits[0].Start.ShouldBe(8.96, 0.001);
+    public void GrowsTheShortPriorityHitBackwardAndPadsIt() => _hits[0].Start.ShouldBe(9.12, 0.001);
 
     [Fact]
     public void PadsThePriorityHitsEndByHalfASecond() => _hits[0].End.ShouldBe(10.51, 0.001);
@@ -110,8 +110,9 @@ public class WhenWatchingWithoutPriorityPadding
 
 /// <summary>
 /// A 10 ms priority Hit just inside an unfinished neighbour's share reaches
-/// 0.8 + 0.25 s back across the edge, past the 1 s default guard, so Coverage
-/// is trimmed by that reach instead.
+/// 0.64 + 0.25 s back across the edge, inside the 1 s default guard, so the
+/// default priority padding leaves Coverage where it would be without it.
+/// (A padding that reaches further trims it: see the 2.0 s minimum below.)
 /// </summary>
 public class WhenOnlyTheFirstWindowIsHeardWithPriorityPadding
 {
@@ -128,8 +129,8 @@ public class WhenOnlyTheFirstWindowIsHeardWithPriorityPadding
     }
 
     [Fact]
-    public void TrimsTheEdgeByTheReachOfAShortPriorityHit() =>
-        _priority.Intervals[0].To.ShouldBe(23.95, 0.0001);
+    public void KeepsTheDefaultGuardWhileAShortPriorityHitReachesLess() =>
+        _priority.Intervals[0].To.ShouldBe(24.0, 0.0001);
 
     [Fact]
     public void KeepsTheDefaultGuardWithoutPriorityWords() =>

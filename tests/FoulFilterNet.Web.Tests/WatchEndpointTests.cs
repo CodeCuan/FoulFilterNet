@@ -288,12 +288,12 @@ public sealed class WhenAWatchIsPartWayThrough : WatchScenario
 
     /// <summary>
     /// The first window's share ends at 25 s; the guard holds back its unheard
-    /// edge - 1.05 s rather than 1 s, because the host cuts the built-in
-    /// priority words wider (0.8 s minimum + 0.25 s pre-roll).
+    /// edge by the default 1 s: the built-in priority words' reach (0.64 s
+    /// minimum + 0.25 s pre-roll = 0.89 s) falls short of it.
     /// </summary>
     [Fact]
     public void StopsCoverageAGuardShortOfTheUnheardWindow() =>
-        _view.GetProperty("coverage")[0][1].GetDouble().ShouldBe(23.95, 0.001);
+        _view.GetProperty("coverage")[0][1].GetDouble().ShouldBe(24.0, 0.001);
 
     [Fact]
     public void AlreadyServesTheHitsHeardSoFar() =>

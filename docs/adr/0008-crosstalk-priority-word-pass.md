@@ -72,6 +72,10 @@ words are cut wider.
    values come from the fixtures: masked words collapse to a 10 ms point up to
    0.47 s after the word's true end, and words that kept a length ended up to
    0.44 s early. Watch's Coverage guard becomes `max(1 s, 0.8 + 0.25)` = 1.05 s.
+   *(X06: the shipped minimum is now 0.64 s - the 0.8 s cut was judged too wide
+   to listen to. Crosstalk coverage 27 → 26/33 (`ct_edge_0_1000ms` starts
+   0.112 s uncovered), censored 44.2 → 40.3 s; the guard is back to 1 s.
+   `Transcription:PriorityMinimumCutSeconds=0.8` restores the measured value.)*
 5. **`Transcript.CurrentVersion` is bumped to 2**, so a transcript made without
    the pass is not resumed as though it had it.
 6. **The five numbers above are configuration, not constants** (X05):
@@ -161,7 +165,7 @@ Two cheaper things *were* taken (X04), both without changing what is heard:
 - **A second whisper state per open audio**, built lazily, disposed with the
   audio. VRAM stays comfortable on a 12 GB card, but a smaller card now holds
   two states per open audio, not one.
-- **F-words are cut about 1.5 s wide instead of 0.8 s**, in files and in the
+- **F-words are cut about 1.4 s wide instead of 0.8 s** (1.5 s before X06), in files and in the
   browser alike. On clean material that is audibly more dead air around one
   word; it is the price of covering a word whose timestamps are a 10 ms point.
 - **Cached transcripts from before the pass are re-transcribed once** (version 2).

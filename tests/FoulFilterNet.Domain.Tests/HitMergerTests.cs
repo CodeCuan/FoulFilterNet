@@ -225,9 +225,9 @@ public class WhenMergingPriorityHits
     [Fact]
     public void FusesTheTwoReportsOfOneWord() => _merged.Count.ShouldBe(2);
 
-    // 3.422 - 0.8 - 0.25
+    // 3.422 - 0.64 - 0.25
     [Fact]
-    public void GrowsThePriorityWindowBackwardAndPadsIt() => _merged[0].Start.ShouldBe(2.372);
+    public void GrowsThePriorityWindowBackwardAndPadsIt() => _merged[0].Start.ShouldBe(2.532);
 
     // 3.510 + 0.5
     [Fact]

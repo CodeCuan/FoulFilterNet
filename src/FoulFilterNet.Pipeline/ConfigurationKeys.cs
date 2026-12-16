@@ -40,7 +40,7 @@ public static class ConfigurationKeys
     /// <summary>Seconds of post-roll on a priority word's cut; 0 or unset is 0.5 s.</summary>
     public const string PriorityPaddingPost = "Transcription:PriorityPaddingPost";
 
-    /// <summary>The shortest a priority word's Hit is taken to be; 0 or unset is 0.8 s.</summary>
+    /// <summary>The shortest a priority word's Hit is taken to be; 0 or unset is 0.64 s.</summary>
     public const string PriorityMinimumCutSeconds = "Transcription:PriorityMinimumCutSeconds";
 
     /// <summary>Seconds per Priority Word Pass sub-window; 0 or unset is 5 s.</summary>

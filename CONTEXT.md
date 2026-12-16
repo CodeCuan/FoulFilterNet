@@ -114,7 +114,7 @@ with: the F-word family by default, overridable by `priority_words.txt` in the
 data directory or `Transcription:PriorityWordsPath`. Single words only, and an
 empty list turns the pass off. It does **not** decide what is censored — the Bad
 Words List does — only what is listened for a second time. A Hit whose phrase is
-on this list is also cut wider: grown backward from its reported end to 0.8 s,
+on this list is also cut wider: grown backward from its reported end to 0.64 s,
 then padded 0.25 s / 0.5 s instead of 0.15 s / 0.25 s, because crosstalk
 timestamps are loose. Those three numbers are configuration too
 (`Transcription:PriorityMinimumCutSeconds`, `PriorityPaddingPre`,
@@ -187,9 +187,9 @@ answered with the current snapshot.
 The parts of a Web Video's timeline whose Hits are final: the union of the
 finished windows' shares, trimmed by a 1 s **guard** at an edge whose
 neighbouring window is not finished, where a phrase or its padding could still
-run across (1.05 s when priority words are cut wider: their 0.8 s minimum
-length plus 0.25 s pre-roll — derived from the host's configured padding, so a
-wider cut widens the guard). It is a set of intervals, not one high-water mark,
+run across (wider when priority words' minimum length plus pre-roll reach
+further — 0.64 s + 0.25 s by default does not — derived from the host's
+configured padding, so a wider cut widens the guard). It is a set of intervals, not one high-water mark,
 because a seek can have windows transcribed out of order.
 
 **Playback Gate**:

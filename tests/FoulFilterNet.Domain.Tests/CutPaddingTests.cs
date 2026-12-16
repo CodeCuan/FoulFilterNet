@@ -24,16 +24,16 @@ public class WhenReadingThePriorityCutPadding
     public void PadsAPriorityPostRollByHalfASecond() => _padding.Priority.Post.ShouldBe(0.5);
 
     [Fact]
-    public void GivesAPriorityHitAtLeastEightHundredMilliseconds() =>
-        _padding.PriorityMinimumSeconds.ShouldBe(0.8);
+    public void GivesAPriorityHitAtLeastSixHundredAndFortyMilliseconds() =>
+        _padding.PriorityMinimumSeconds.ShouldBe(0.64);
 
     [Fact]
     public void KeepsTheListItWasGiven() =>
         _padding.PriorityWords.ShouldBeSameAs(PriorityWordList.Default);
 
     [Fact]
-    public void ReachesOnePointZeroFiveSecondsBeforeAShortHitsEnd() =>
-        _padding.ShortHitReachSeconds.ShouldBe(1.05, 0.0001);
+    public void ReachesEightyNineHundredthsOfASecondBeforeAShortHitsEnd() =>
+        _padding.ShortHitReachSeconds.ShouldBe(0.89, 0.0001);
 }
 
 public class WhenAPhraseIsOnThePriorityWordList
@@ -90,7 +90,7 @@ public class WhenWideningAShortPriorityHit
 
     public WhenWideningAShortPriorityHit()
     {
-        // A 10 ms DTW word: grown backward from its end to 0.8 s, then padded.
+        // A 10 ms DTW word: grown backward from its end to 0.64 s, then padded.
         var padding = CutPadding.ForPriorityWords(PriorityWordList.Default);
         _window = padding.Widen("fuck", 4.16, 4.17);
 
@@ -98,7 +98,7 @@ public class WhenWideningAShortPriorityHit
     }
 
     [Fact]
-    public void GrowsItBackwardFromItsEndBeforePadding() => _window.Start.ShouldBe(3.12, 0.0001);
+    public void GrowsItBackwardFromItsEndBeforePadding() => _window.Start.ShouldBe(3.28, 0.0001);
 
     [Fact]
     public void PadsTheReportedEnd() => _window.End.ShouldBe(4.67, 0.0001);

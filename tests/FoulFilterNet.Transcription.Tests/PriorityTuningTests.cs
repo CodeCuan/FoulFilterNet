@@ -14,8 +14,8 @@ public class WhenThePriorityTuningIsLeftAtItsDefaults
     public void PadsAPriorityHitByHalfASecondAfter() => _tuning.Padding.Post.ShouldBe(0.5);
 
     [Fact]
-    public void TakesAPriorityHitToBeAtLeastFourFifthsOfASecond() =>
-        _tuning.MinimumCutSeconds.ShouldBe(0.8);
+    public void TakesAPriorityHitToBeAtLeastSixHundredAndFortyMilliseconds() =>
+        _tuning.MinimumCutSeconds.ShouldBe(0.64);
 
     [Fact]
     public void HearsSubWindowsInTheMeasuredLayout() =>

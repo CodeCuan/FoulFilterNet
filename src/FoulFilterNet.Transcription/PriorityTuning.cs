@@ -16,7 +16,7 @@ namespace FoulFilterNet.Transcription;
 /// <list type="bullet">
 /// <item><c>Transcription:PriorityPaddingPre</c> (0.25 s)</item>
 /// <item><c>Transcription:PriorityPaddingPost</c> (0.5 s)</item>
-/// <item><c>Transcription:PriorityMinimumCutSeconds</c> (0.8 s)</item>
+/// <item><c>Transcription:PriorityMinimumCutSeconds</c> (0.64 s)</item>
 /// <item><c>Transcription:PrioritySubWindowSeconds</c> (5 s)</item>
 /// <item><c>Transcription:PrioritySubWindowStepSeconds</c> (2.5 s)</item>
 /// </list>

@@ -92,7 +92,9 @@ dotnet run -c Release --project src/FoulFilterNet.Evaluation -- --work <scratch>
 ```
 
 Current scores on this machine, to be matched or beaten: crosstalk **29/33
-detected, 27/33 covered, 0 false positives, 44.228 s censored**; original
+detected, 26/33 covered, 0 false positives, 40.328 s censored** (X06 traded
+one covered edge case for narrower F-word cuts; 27/33 is what the old 0.8 s
+minimum bought); original
 **10/11 detected, 10/11 covered, 10.583 s censored** (the one flagged word is a
 deliberately planted innocent). `--transcripts <dir>` reuses transcripts, which
 is what makes tuning runs quick; a fresh `--work` always re-transcribes.

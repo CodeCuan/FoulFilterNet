@@ -124,7 +124,7 @@ public sealed class WatchProgress
     /// <summary>
     /// The Coverage guard for <paramref name="padding"/>: the default 1 s, or
     /// wider when a short priority Hit can reach further back than that from
-    /// its end (0.8 s minimum + 0.25 s pre-roll = 1.05 s by default). A Word is
+    /// its end (by default 0.64 s minimum + 0.25 s pre-roll = 0.89 s, inside 1 s). A Word is
     /// kept by the share holding its midpoint, so a 10 ms Hit just inside an
     /// unfinished neighbour can still cut that far into this side of the edge.
     /// </summary>

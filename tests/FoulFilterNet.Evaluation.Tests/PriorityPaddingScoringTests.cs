@@ -9,8 +9,14 @@ namespace FoulFilterNet.Evaluation.Tests;
 
 internal static class PriorityScoring
 {
-    public static readonly CutPadding Padding = CutPadding.ForPriorityWords(
-        PriorityWordList.Default
+    // Pinned to X03's 0.8 s minimum, the smallest that covers this worst case,
+    // so these facts keep showing how scoring applies the job's padding. The
+    // shipped 0.64 s minimum leaves this edge 0.112 s uncovered at its start.
+    public static readonly CutPadding Padding = new(
+        HitPadding.Default,
+        PriorityWordList.Default,
+        CutPadding.DefaultPriorityPadding,
+        0.8
     );
 
     /// <summary>ct_edge_0_1000ms: the F-word ended 0.47 s before its 10 ms report.</summary>

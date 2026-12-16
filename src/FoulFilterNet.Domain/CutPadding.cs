@@ -41,13 +41,15 @@ public sealed class CutPadding
     public static HitPadding DefaultPriorityPadding { get; } = new(0.25, 0.5);
 
     /// <summary>
-    /// The shortest a priority Hit is taken to be before padding: 0.8 s, a
-    /// spoken F-word (0.5-0.66 s in the fixtures) plus the drift of a collapsed
-    /// DTW timing past its end. With the 0.25 s pre-roll it reaches 1.05 s back
-    /// from a 10 ms Hit's end, which covers the worst case measured (a "fuck"
-    /// that ended 0.47 s before its reported point).
+    /// The shortest a priority Hit is taken to be before padding: 0.64 s, about
+    /// a spoken F-word (0.5-0.66 s in the fixtures). X03 measured 0.8 s as the
+    /// smallest that covers the worst collapsed DTW timing (a "fuck" that ended
+    /// 0.47 s before its reported point); that cut was judged too wide to listen
+    /// to, so it was tightened by a fifth, accepting that such a worst case can
+    /// now leak its first syllable. With the 0.25 s pre-roll it reaches 0.89 s
+    /// back from a 10 ms Hit's end.
     /// </summary>
-    public const double DefaultPriorityMinimumSeconds = 0.8;
+    public const double DefaultPriorityMinimumSeconds = 0.64;
 
     private readonly bool _hasPriority;
 

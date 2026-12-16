@@ -105,7 +105,7 @@ public sealed record TranscriptionOptions
     /// <summary>
     /// The shortest a priority word's Hit is taken to be before it is padded: a
     /// shorter one is grown backward from its reported end to this length. Zero
-    /// (or unset) is the measured default, 0.8 s; see <see cref="PriorityTuning"/>.
+    /// (or unset) is the default, 0.64 s; see <see cref="PriorityTuning"/>.
     /// </summary>
     public double PriorityMinimumCutSeconds { get; init; } =
         CutPadding.DefaultPriorityMinimumSeconds;
