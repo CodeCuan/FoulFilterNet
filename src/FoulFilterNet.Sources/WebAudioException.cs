@@ -25,8 +25,8 @@ public enum WebAudioFailure
     Unavailable,
 
     /// <summary>
-    /// YouTube wants a signed-in viewer: age-restricted, members-only, or its bot
-    /// check. This tool never passes cookies, so it cannot fetch these.
+    /// YouTube wants a signed-in viewer for this video: age-restricted or
+    /// members-only. This tool never passes cookies, so it cannot fetch these.
     /// </summary>
     SignInRequired,
 
@@ -35,6 +35,16 @@ public enum WebAudioFailure
 
     /// <summary>YouTube could not be reached, or the connection failed mid-download.</summary>
     Network,
+
+    /// <summary>
+    /// YouTube's "confirm you're not a bot". It also asks for a sign-in, but it
+    /// is about the network, not the video: on 2026-12-18 it refused every
+    /// signed-out request from this machine, the first video ever uploaded
+    /// included, and it lifts by itself. Kept apart from
+    /// <see cref="SignInRequired"/> so the extension does not blame the video.
+    /// Last, so the existing values keep their numbers.
+    /// </summary>
+    BotCheck,
 }
 
 /// <summary>

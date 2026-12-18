@@ -42,12 +42,13 @@ public class WhenAFetchFailureKindIsSentOverTheWire
     [InlineData(WebAudioFailure.SignInRequired, "sign_in_required")]
     [InlineData(WebAudioFailure.Unsupported, "unsupported")]
     [InlineData(WebAudioFailure.Network, "network")]
+    [InlineData(WebAudioFailure.BotCheck, "bot_check")]
     public void IsSpelledInSnakeCase(WebAudioFailure kind, string wire) =>
         WireNames.Of(kind).ShouldBe(wire);
 
     [Fact]
     public void NamesEveryKind() =>
-        Enum.GetValues<WebAudioFailure>().Select(WireNames.Of).Distinct().Count().ShouldBe(7);
+        Enum.GetValues<WebAudioFailure>().Select(WireNames.Of).Distinct().Count().ShouldBe(8);
 
     [Fact]
     public void RefusesAKindThatDoesNotExist() =>

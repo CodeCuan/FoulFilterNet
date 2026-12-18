@@ -46,7 +46,6 @@ public static class YtDlpDiagnostics
         "sign in to confirm your age",
         "age-restricted",
         "inappropriate for some users",
-        "not a bot",
         "members-only",
         "join this channel",
     ];
@@ -79,6 +78,14 @@ public static class YtDlpDiagnostics
 
     private const string MissingJsRuntimePhrase = "no supported javascript runtime";
 
+    private const string BotCheckPhrase = "not a bot";
+
+    /// <summary>
+    /// Where yt-dlp's advice to pass cookies begins. This tool never passes
+    /// cookies, so the advice (and its two wiki links) is noise in the overlay.
+    /// </summary>
+    private const string CookieAdvice = " Use --cookies";
+
     /// <summary>What kind of failure a run that did not deliver the audio was.</summary>
     public static WebAudioFailure Classify(string standardError)
     {
@@ -96,6 +103,11 @@ public static class YtDlpDiagnostics
         if (Mentions(evidence, UpcomingPhrases))
         {
             return WebAudioFailure.Unsupported;
+        }
+
+        if (evidence.Contains(BotCheckPhrase, StringComparison.OrdinalIgnoreCase))
+        {
+            return WebAudioFailure.BotCheck;
         }
 
         if (Mentions(evidence, SignInPhrases))
@@ -125,7 +137,8 @@ public static class YtDlpDiagnostics
     /// yt-dlp's own sentence for the failure: the last <c>ERROR:</c> line with
     /// its <c>ERROR: [extractor] id:</c> prefix removed; else the last line
     /// containing <c>error:</c> (optparse's usage error); else the last line.
-    /// Null when standard error is blank.
+    /// yt-dlp's advice to pass cookies is cut off the end. Null when standard
+    /// error is blank.
     /// </summary>
     public static string? Reason(string standardError)
     {
@@ -135,7 +148,9 @@ public static class YtDlpDiagnostics
 
         if (lines.LastOrDefault(IsErrorLine) is { } error)
         {
-            return StripPrefix(error);
+            var reason = StripPrefix(error);
+            var advice = reason.IndexOf(CookieAdvice, StringComparison.Ordinal);
+            return advice > 0 ? reason[..advice] : reason;
         }
 
         return lines.LastOrDefault(l => l.Contains("error:", StringComparison.OrdinalIgnoreCase))

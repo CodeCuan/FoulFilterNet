@@ -275,6 +275,8 @@ const FAILURE_ADVICE = Object.freeze({
   unavailable: 'YouTube says this video is not available.',
   sign_in_required:
     'YouTube wants a signed-in viewer for this video (age-restricted, private or members-only), which FoulFilterNet cannot be.',
+  bot_check:
+    'YouTube is refusing automated requests from this network for now, whatever the video. This usually clears by itself within hours; try again later.',
   unsupported: 'yt-dlp cannot fetch this kind of video.',
   network: 'FoulFilterNet could not download the audio. Check that its machine is online.',
   failed: 'yt-dlp could not fetch the audio. Updating yt-dlp often fixes this.',

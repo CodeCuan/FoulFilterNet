@@ -836,6 +836,7 @@ describe('gateOverlay: failures', () => {
     ['js_runtime_missing', /needs Deno/],
     ['unavailable', /not available/],
     ['sign_in_required', /signed-in viewer/],
+    ['bot_check', /automated requests from this network/],
     ['unsupported', /cannot fetch this kind of video/],
     ['network', /online/],
     ['failed', /Updating yt-dlp/],
@@ -844,6 +845,14 @@ describe('gateOverlay: failures', () => {
       assert.match(failed(kind).detail, text);
     });
   }
+
+  it('does not blame the video for YouTube\'s bot check', () => {
+    assert.doesNotMatch(failed('bot_check').detail, /age-restricted|private|members-only/);
+  });
+
+  it('says the bot check usually clears by itself', () => {
+    assert.match(failed('bot_check').detail, /clears/);
+  });
 
   it('adds the server\'s reason to the advice', () => {
     assert.equal(

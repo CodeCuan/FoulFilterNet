@@ -18,7 +18,7 @@ public class WhenClassifyingAFailedRun
             { YtDlpSamples.GeoBlockedError, WebAudioFailure.Unavailable },
             { YtDlpSamples.TruncatedIdError, WebAudioFailure.Unavailable },
             { YtDlpSamples.AgeRestrictedError, WebAudioFailure.SignInRequired },
-            { YtDlpSamples.BotCheckError, WebAudioFailure.SignInRequired },
+            { YtDlpSamples.BotCheckError, WebAudioFailure.BotCheck },
             { YtDlpSamples.MembersOnlyError, WebAudioFailure.SignInRequired },
             { YtDlpSamples.UpcomingError, WebAudioFailure.Unsupported },
             { YtDlpSamples.PremiereError, WebAudioFailure.Unsupported },
@@ -177,6 +177,24 @@ public class WhenExtractingTheReason
         YtDlpDiagnostics
             .Reason(YtDlpSamples.DownloadTimedOutError)
             .ShouldBe("unable to download video data: The read operation timed out");
+
+    [Fact]
+    public void DropsYtDlpsCookieAdviceFromTheAgeCheck() =>
+        YtDlpDiagnostics
+            .Reason(YtDlpSamples.AgeRestrictedError)
+            .ShouldBe("Sign in to confirm your age.");
+
+    [Fact]
+    public void DropsYtDlpsCookieAdviceFromTheBotCheck() =>
+        YtDlpDiagnostics
+            .Reason(YtDlpSamples.BotCheckError)
+            .ShouldBe("Sign in to confirm you’re not a bot. This helps protect our community.");
+
+    [Fact]
+    public void DropsYtDlpsCookieAdviceFromAPrivateVideo() =>
+        YtDlpDiagnostics
+            .Reason(YtDlpSamples.PrivateVideoError)
+            .ShouldBe("Private video. Sign in if you've been granted access to this video.");
 
     [Fact]
     public void FallsBackToAUsageErrorLine() =>

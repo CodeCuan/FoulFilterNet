@@ -214,6 +214,7 @@ public static partial class WireNames
             WebAudioFailure.SignInRequired => "sign_in_required",
             WebAudioFailure.Unsupported => "unsupported",
             WebAudioFailure.Network => "network",
+            WebAudioFailure.BotCheck => "bot_check",
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
 }

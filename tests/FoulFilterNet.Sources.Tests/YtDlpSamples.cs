@@ -150,9 +150,14 @@ internal static class YtDlpSamples
 
         """;
 
-    /// <summary>Written by hand in yt-dlp's format: YouTube's bot check (a curly apostrophe).</summary>
+    /// <summary>
+    /// YouTube's bot check (note the curly apostrophe), captured on 2026-12-18
+    /// from yt-dlp 2026.12.12 in the container while YouTube refused every
+    /// signed-out request from this network, <c>jNQXAC9IVRw</c> included: it is
+    /// about the network, not the video. Only the error line is kept.
+    /// </summary>
     public const string BotCheckError = """
-        ERROR: [youtube] abcdefghijk: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.
+        ERROR: [youtube] C6dazd5i6P0: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies
 
         """;
 

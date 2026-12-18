@@ -338,7 +338,7 @@ public sealed class WhenYtDlpFails : IDisposable
             {
                 YtDlpSamples.PrivateVideoError,
                 WebAudioFailure.Unavailable,
-                "Private video. Sign in if you've been granted access to this video. Use --cookies-from-browser or --cookies for the authentication."
+                "Private video. Sign in if you've been granted access to this video."
             },
             {
                 YtDlpSamples.UpcomingError,
@@ -349,6 +349,11 @@ public sealed class WhenYtDlpFails : IDisposable
                 YtDlpSamples.AgeRestrictedError,
                 WebAudioFailure.SignInRequired,
                 "Sign in to confirm your age."
+            },
+            {
+                YtDlpSamples.BotCheckError,
+                WebAudioFailure.BotCheck,
+                "Sign in to confirm you’re not a bot."
             },
             {
                 YtDlpSamples.ConnectionRefusedError,
