@@ -74,7 +74,12 @@ public sealed class YtDlpAudioSource : IWebAudioSource
         Directory.CreateDirectory(fullDirectory);
         await DeleteOwnFilesAsync(fullDirectory).ConfigureAwait(false);
 
-        var arguments = YtDlpArguments.ForFetch(video, fullDirectory, _options.DenoPath);
+        var arguments = YtDlpArguments.ForFetch(
+            video,
+            fullDirectory,
+            _options.DenoPath,
+            _options.CookiesFromBrowser
+        );
 
         ProcessResult result;
         try
@@ -103,7 +108,7 @@ public sealed class YtDlpAudioSource : IWebAudioSource
 
         try
         {
-            return Interpret(video, fullDirectory, result);
+            return Interpret(video, fullDirectory, result, SignedIn);
         }
         catch (WebAudioException)
         {
@@ -137,8 +142,22 @@ public sealed class YtDlpAudioSource : IWebAudioSource
         );
     }
 
+    private bool SignedIn => !string.IsNullOrWhiteSpace(_options.CookiesFromBrowser);
+
     /// <summary>Turn a finished run into the audio, or the reason there is none.</summary>
-    private static WebAudio Interpret(VideoRef video, string directory, ProcessResult result)
+    /// <remarks>
+    /// Signed in, a bot check means YouTube does not trust this account, and
+    /// the only thing the user can do about it is what they would do for
+    /// expired cookies: sign the profile in again, or with another account
+    /// (W21). The reason still carries yt-dlp's own sentence, so a bot check on
+    /// a good account is not disguised.
+    /// </remarks>
+    private static WebAudio Interpret(
+        VideoRef video,
+        string directory,
+        ProcessResult result,
+        bool signedIn
+    )
     {
         var jsRuntimeMissing = YtDlpDiagnostics.ReportsMissingJsRuntime(result.StandardError);
 
@@ -148,6 +167,10 @@ public sealed class YtDlpAudioSource : IWebAudioSource
             if (kind == WebAudioFailure.Failed && jsRuntimeMissing)
             {
                 kind = WebAudioFailure.JsRuntimeMissing;
+            }
+            else if (kind == WebAudioFailure.BotCheck && signedIn)
+            {
+                kind = WebAudioFailure.CookiesInvalid;
             }
 
             var reason =
@@ -239,6 +262,8 @@ public sealed class YtDlpAudioSource : IWebAudioSource
         {
             WebAudioFailure.JsRuntimeMissing =>
                 "yt-dlp found no JavaScript runtime; install Deno and put it on PATH, or set Sources:DenoPath.",
+            WebAudioFailure.CookiesInvalid =>
+                "Open the Firefox profile named by Sources:CookiesFromBrowser, check it is still signed in to YouTube, then close it; if YouTube has blocked the account, sign the profile in with another one.",
             WebAudioFailure.Failed when exitCode == 2 =>
                 "yt-dlp rejected its arguments; it may be too old - update it (yt-dlp -U).",
             WebAudioFailure.Failed =>

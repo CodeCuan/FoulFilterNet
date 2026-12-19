@@ -234,6 +234,123 @@ public class WhenTheDenoPathIsBlank
             .ShouldNotContain("--js-runtimes");
 }
 
+/// <summary>
+/// W21: signed-in fetches read the cookies of a dedicated Firefox profile. The
+/// spec is yt-dlp's own and goes through unchanged, as one argument.
+/// </summary>
+public class WhenBrowserCookiesAreConfigured
+{
+    private const string Spec = @"firefox:C:\Users\me\AppData\Local\FoulFilterNet\firefox-profile";
+
+    private static readonly VideoRef Video = VideoRef.Create("youtube", "jNQXAC9IVRw");
+
+    private readonly List<string> _arguments;
+
+    public WhenBrowserCookiesAreConfigured()
+    {
+        _arguments = [.. YtDlpArguments.ForFetch(Video, "scratch", null, Spec)];
+
+        _arguments.ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public void ReadsTheCookiesFromThatBrowserProfile() =>
+        _arguments[_arguments.IndexOf("--cookies-from-browser") + 1].ShouldBe(Spec);
+
+    [Fact]
+    public void PutsThePairBeforeTheFormat() =>
+        _arguments.IndexOf("--cookies-from-browser").ShouldBe(_arguments.IndexOf("--format") - 2);
+
+    [Fact]
+    public void PutsItAmongTheOptionsNotAfterTheEnd() =>
+        _arguments.IndexOf("--cookies-from-browser").ShouldBeLessThan(_arguments.IndexOf("--"));
+
+    [Fact]
+    public void AddsExactlyTwoArguments() =>
+        _arguments.Count.ShouldBe(YtDlpArguments.ForFetch(Video, "scratch").Count + 2);
+
+    [Fact]
+    public void NeverPassesACookieFileThatYtDlpWouldWriteBackTo() =>
+        _arguments.ShouldNotContain("--cookies");
+
+    [Fact]
+    public void StillEndsWithTheUrl() => _arguments[^1].ShouldBe(Video.WatchUrl);
+
+    [Fact]
+    public void ComesAfterTheJavaScriptRuntime() =>
+        YtDlpArguments
+            .ForFetch(Video, "scratch", @"C:\Tools\deno\deno.exe", Spec)
+            .ToList()
+            .IndexOf("--cookies-from-browser")
+            .ShouldBe(4);
+}
+
+/// <summary>
+/// optparse binds the element after an option that takes a value as that
+/// value, even when it starts with a dash, so a spec cannot become an option.
+/// </summary>
+public class WhenTheBrowserCookiesSpecLooksLikeAnOption
+{
+    private readonly List<string> _arguments =
+    [
+        .. YtDlpArguments.ForFetch(
+            VideoRef.Create("youtube", "jNQXAC9IVRw"),
+            "scratch",
+            null,
+            "--exec calc"
+        ),
+    ];
+
+    [Fact]
+    public void IsStillOneArgumentRightAfterTheFlag() =>
+        _arguments[_arguments.IndexOf("--cookies-from-browser") + 1].ShouldBe("--exec calc");
+
+    [Fact]
+    public void AddsNothingElse() => _arguments.ShouldNotContain("--exec");
+}
+
+public class WhenTheBrowserCookiesSettingIsBlank
+{
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void LeavesTheCommandLineExactlyAsItWasWithoutCookies(string? spec) =>
+        YtDlpArguments
+            .ForFetch(VideoRef.Create("youtube", "jNQXAC9IVRw"), "scratch", null, spec)
+            .ShouldBe([
+                "--ignore-config",
+                "--no-playlist",
+                "--format",
+                "bestaudio",
+                "--match-filters",
+                "!is_live",
+                "--no-progress",
+                "--no-simulate",
+                "--color",
+                "never",
+                "--paths",
+                "scratch",
+                "--output",
+                "audio.%(ext)s",
+                "--print",
+                "pre_process:FFN-INFO %(.{id,title,duration,live_status})j",
+                "--print",
+                "after_move:FFN-FILE %(.{filepath,ext,format_id,acodec})j",
+                "--",
+                "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            ]);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void PassesNoCookiesOfAnyKind(string? spec) =>
+        YtDlpArguments
+            .ForFetch(VideoRef.Create("youtube", "jNQXAC9IVRw"), "scratch", null, spec)
+            .ShouldNotContain(a => a.StartsWith("--cookies", StringComparison.Ordinal));
+}
+
 public class WhenBuildingTheFetchArgumentsFromBadInput
 {
     [Fact]

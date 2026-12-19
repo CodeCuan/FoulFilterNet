@@ -223,6 +223,10 @@ if (CrashTrace.IsEnabled)
 // now. An old .env that sets them is told so rather than silently ignored.
 LegacyEnvironmentVariables.WarnAboutRetiredVariables(app.Logger);
 DevFileProvider.WarnIfEnabled(devFiles, app.Logger);
+SignedInFetches.LogAtStartup(
+    app.Services.GetRequiredService<IOptions<SourcesOptions>>().Value,
+    app.Logger
+);
 
 // First, so the middleware it adds sees every request that follows.
 app.MapActivity();

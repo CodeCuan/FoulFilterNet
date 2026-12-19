@@ -48,6 +48,9 @@ services:
       Transcription__Device: ${FOULFILTER_DEVICE:-Cuda}
       Sources__YtDlpPath: /usr/local/bin/yt-dlp
       Sources__DenoPath: /usr/local/bin/deno
+      # Signed-in fetches (README, "Signed-in fetches"): blank = signed out. The
+      # Firefox profile has to be under /data, e.g. firefox:/data/firefox-profile.
+      Sources__CookiesFromBrowser: ${FOULFILTER_COOKIES_FROM_BROWSER:-}
 
     deploy:
       resources:

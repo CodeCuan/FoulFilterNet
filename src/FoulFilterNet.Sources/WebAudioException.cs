@@ -26,7 +26,9 @@ public enum WebAudioFailure
 
     /// <summary>
     /// YouTube wants a signed-in viewer for this video: age-restricted or
-    /// members-only. This tool never passes cookies, so it cannot fetch these.
+    /// members-only. Signed out, this tool cannot fetch these; signed in
+    /// (<see cref="SourcesOptions.CookiesFromBrowser"/>), the account itself may
+    /// still not be allowed to watch it.
     /// </summary>
     SignInRequired,
 
@@ -40,11 +42,21 @@ public enum WebAudioFailure
     /// YouTube's "confirm you're not a bot". It also asks for a sign-in, but it
     /// is about the network, not the video: on 2026-12-18 it refused every
     /// signed-out request from this machine, the first video ever uploaded
-    /// included, and it lifts by itself. Kept apart from
+    /// included, and it was still there two days later. Kept apart from
     /// <see cref="SignInRequired"/> so the extension does not blame the video.
-    /// Last, so the existing values keep their numbers.
+    /// Only reported for signed-out fetches: signed in, it is
+    /// <see cref="CookiesInvalid"/>.
     /// </summary>
     BotCheck,
+
+    /// <summary>
+    /// Signed-in fetches are configured (<see cref="SourcesOptions.CookiesFromBrowser"/>)
+    /// and the cookies could not be read, YouTube no longer accepts them, or
+    /// YouTube bot-checked the signed-in account anyway. The fix is the
+    /// user's: sign the profile in again, or sign it in with another account.
+    /// Last, so the existing values keep their numbers.
+    /// </summary>
+    CookiesInvalid,
 }
 
 /// <summary>

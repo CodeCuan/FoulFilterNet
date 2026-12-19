@@ -21,7 +21,7 @@ import { isVideoId } from './video-id.js';
  * @property {string} session  Changes when the service replaces the session; echo it back with `since`.
  * @property {WatchState} state
  * @property {string | null} reason
- * @property {string | null} failureKind  failed, not_installed, js_runtime_missing, unavailable, sign_in_required, unsupported, network, bot_check - or a newer one.
+ * @property {string | null} failureKind  failed, not_installed, js_runtime_missing, unavailable, sign_in_required, unsupported, network, bot_check, cookies_invalid - or a newer one.
  * @property {string | null} title  Null while fetching, and always for a cached video.
  * @property {number | null} duration  Seconds; null until known.
  * @property {number} revision

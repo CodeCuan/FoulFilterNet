@@ -19,6 +19,12 @@ public class WhenClassifyingAFailedRun
             { YtDlpSamples.TruncatedIdError, WebAudioFailure.Unavailable },
             { YtDlpSamples.AgeRestrictedError, WebAudioFailure.SignInRequired },
             { YtDlpSamples.BotCheckError, WebAudioFailure.BotCheck },
+            { YtDlpSamples.CookiesDatabaseNotFoundError, WebAudioFailure.CookiesInvalid },
+            { YtDlpSamples.CookiesFailedToLoadError, WebAudioFailure.CookiesInvalid },
+            {
+                YtDlpSamples.CookiesNoLongerValidWarning + YtDlpSamples.BotCheckError,
+                WebAudioFailure.CookiesInvalid
+            },
             { YtDlpSamples.MembersOnlyError, WebAudioFailure.SignInRequired },
             { YtDlpSamples.UpcomingError, WebAudioFailure.Unsupported },
             { YtDlpSamples.PremiereError, WebAudioFailure.Unsupported },
@@ -104,6 +110,54 @@ public class WhenAMessageMatchesMoreThanOneRule
     [Fact]
     public void ARequestedFormatThatIsNotAvailableIsNotAnUnavailableVideo() =>
         YtDlpDiagnostics.Classify(YtDlpSamples.NoFormatError).ShouldBe(WebAudioFailure.Failed);
+}
+
+/// <summary>
+/// W21: the cookies yt-dlp was told to read could not be read, or YouTube no
+/// longer takes them. The expiry is a warning that precedes the bot-check
+/// error, so it is the one warning read even when there is an error line.
+/// </summary>
+public class WhenTheConfiguredCookiesAreNoGood
+{
+    [Fact]
+    public void AnExpiryWarningBeforeTheBotCheckBlamesTheCookies() =>
+        YtDlpDiagnostics
+            .Classify(YtDlpSamples.CookiesNoLongerValidWarning + YtDlpSamples.BotCheckError)
+            .ShouldBe(WebAudioFailure.CookiesInvalid);
+
+    [Fact]
+    public void AnExpiryWarningAloneBlamesTheCookies() =>
+        YtDlpDiagnostics
+            .Classify(YtDlpSamples.CookiesNoLongerValidWarning)
+            .ShouldBe(WebAudioFailure.CookiesInvalid);
+
+    [Fact]
+    public void AnExpiryWarningBeforeTheAgeCheckBlamesTheCookies() =>
+        YtDlpDiagnostics
+            .Classify(YtDlpSamples.CookiesNoLongerValidWarning + YtDlpSamples.AgeRestrictedError)
+            .ShouldBe(WebAudioFailure.CookiesInvalid);
+
+    [Fact]
+    public void AnUnavailableVideoIsStillUnavailable() =>
+        YtDlpDiagnostics
+            .Classify(YtDlpSamples.CookiesNoLongerValidWarning + YtDlpSamples.NonexistentVideoError)
+            .ShouldBe(WebAudioFailure.Unavailable);
+
+    [Fact]
+    public void ABotCheckWithoutTheWarningIsStillABotCheck() =>
+        YtDlpDiagnostics.Classify(YtDlpSamples.BotCheckError).ShouldBe(WebAudioFailure.BotCheck);
+
+    [Theory]
+    [InlineData("ERROR: could not find chrome cookies database in '/x'\n")]
+    [InlineData("ERROR: failed to load cookies\n")]
+    [InlineData(
+        "Usage: yt-dlp [OPTIONS] URL [URL...]\n\nyt-dlp: error: unsupported browser specified for cookies: \"lynx\"\n"
+    )]
+    [InlineData(
+        "WARNING: Cannot extract cookies from firefox without sqlite3 support\nERROR: [youtube] x: Sign in to confirm you’re not a bot.\n"
+    )]
+    public void ACookieLoadFailureBlamesTheCookies(string standardError) =>
+        YtDlpDiagnostics.Classify(standardError).ShouldBe(WebAudioFailure.CookiesInvalid);
 }
 
 public class WhenLookingForTheMissingRuntimeWarning
@@ -195,6 +249,18 @@ public class WhenExtractingTheReason
         YtDlpDiagnostics
             .Reason(YtDlpSamples.PrivateVideoError)
             .ShouldBe("Private video. Sign in if you've been granted access to this video.");
+
+    [Fact]
+    public void KeepsACookieLoadFailureWholeAsItHasNoExtractorPrefix() =>
+        YtDlpDiagnostics
+            .Reason(YtDlpSamples.CookiesDatabaseNotFoundError)
+            .ShouldBe(@"could not find firefox cookies database in 'C:\\scratch\\empty-profile'");
+
+    [Fact]
+    public void GivesTheBotCheckRatherThanTheExpiryWarning() =>
+        YtDlpDiagnostics
+            .Reason(YtDlpSamples.CookiesNoLongerValidWarning + YtDlpSamples.BotCheckError)
+            .ShouldBe("Sign in to confirm you’re not a bot. This helps protect our community.");
 
     [Fact]
     public void FallsBackToAUsageErrorLine() =>

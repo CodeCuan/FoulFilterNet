@@ -401,6 +401,7 @@ halfway starts again.
 |---|---|---|
 | `Sources:YtDlpPath` | `yt-dlp` | Found on `PATH` unless this names it |
 | `Sources:DenoPath` | blank (yt-dlp's own search) | Passed to yt-dlp as `--js-runtimes deno:<path>` |
+| `Sources:CookiesFromBrowser` | blank (signed out) | Passed to yt-dlp as `--cookies-from-browser <value>`; see [Signed-in fetches](#signed-in-fetches) |
 | `Watch:IdleTimeout` | `00:02:00` | No heartbeat for this long cancels the session |
 | `Watch:CompletedRetention` | `00:30:00` | How long a complete session's snapshot is kept |
 | `Watch:FailedRetention` | `00:01:00` | How long a failure is kept before a heartbeat retries |
@@ -453,6 +454,61 @@ which the gate waits for as well: the two windows a first view needs take about
 
 So a first view of a real video costs about 4.5 s more than the table above,
 and the analysis still outruns the viewer by a wide margin once playing.
+
+### Signed-in fetches
+
+**Why.** From some networks YouTube answers every signed-out request with
+"Sign in to confirm you're not a bot", whatever the video — the overlay then
+says YouTube is refusing signed-out requests from this network. On this
+machine it started on 2026-12-18 and was still there two days later. A newer
+yt-dlp did not get past it, and neither did a PO-token provider; a signed-out
+browser gets the same wall. Only a signed-in session plays. So the service can
+fetch signed in: yt-dlp reads the cookies of a **dedicated Firefox profile** on
+every fetch (`--cookies-from-browser`), and never writes to it.
+
+> **Use a throwaway Google account, never your own.** YouTube can ban accounts
+> used this way, and the profile's cookies are a live session for that account:
+> anyone who can read the data directory can use it.
+
+**Setup**, in PowerShell (Firefox, not Chrome: Chrome on Windows encrypts its
+cookies where yt-dlp mostly cannot read them; Firefox keeps them in plain
+SQLite, which the container can read too):
+
+1. Create the profile in the data directory:
+
+   ```powershell
+   & "C:\Program Files\Mozilla Firefox\firefox.exe" -CreateProfile "foulfilter $env:LOCALAPPDATA\FoulFilterNet\firefox-profile"
+   & "C:\Program Files\Mozilla Firefox\firefox.exe" -P foulfilter -no-remote
+   ```
+
+2. In that Firefox, sign in to youtube.com with the throwaway account, play any
+   video for a few seconds, and **close Firefox**. This step is required:
+   Firefox keeps its newest cookies in `cookies.sqlite-wal` until it closes,
+   and yt-dlp copies only `cookies.sqlite`.
+3. Set the key and restart the service:
+   - natively, `Sources:CookiesFromBrowser` =
+     `firefox:C:\Users\<you>\AppData\Local\FoulFilterNet\firefox-profile`
+     (in `appsettings.json`, with the backslashes doubled, or
+     `$env:Sources__CookiesFromBrowser`);
+   - in Docker, `FOULFILTER_COOKIES_FROM_BROWSER=firefox:/data/firefox-profile`
+     in `.env` (the data directory is already mounted at `/data`; a profile
+     anywhere else needs a mount of its own).
+
+   The service logs `Signed-in fetches are on` with the profile at startup.
+   The value is yt-dlp's own `BROWSER[+KEYRING][:PROFILE][::CONTAINER]` spec,
+   passed through unchanged.
+
+**When the overlay says the sign-in has expired or been blocked:** open the
+profile again (`firefox.exe -P foulfilter -no-remote`), check YouTube still
+shows you signed in, and close it. If YouTube has blocked the account, delete
+the profile folder's contents, open the profile again (Firefox starts it afresh
+in the empty folder), sign in with a new throwaway account, close Firefox, and
+change nothing else. Signed in, a bot check is reported
+this way too: with an account, changing the account is the only thing left to
+try.
+
+Signed-in downloads are still against YouTube's Terms of Service (see
+[below](#terms-of-service)); turning this on is your choice to make.
 
 ### Limitations
 

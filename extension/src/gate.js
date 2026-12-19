@@ -274,9 +274,11 @@ const FAILURE_ADVICE = Object.freeze({
   js_runtime_missing: 'yt-dlp needs Deno to read YouTube. Install Deno where FoulFilterNet runs.',
   unavailable: 'YouTube says this video is not available.',
   sign_in_required:
-    'YouTube wants a signed-in viewer for this video (age-restricted, private or members-only), which FoulFilterNet cannot be.',
+    'YouTube wants a signed-in viewer for this video (age-restricted, private or members-only), and will not let FoulFilterNet fetch it.',
   bot_check:
-    'YouTube is refusing automated requests from this network for now, whatever the video. This usually clears by itself within hours; try again later.',
+    "YouTube is refusing signed-out requests from this network. FoulFilterNet can fetch signed in: see 'Signed-in fetches' in its README.",
+  cookies_invalid:
+    "FoulFilterNet's YouTube sign-in has expired or been blocked. Open its Firefox profile, check it is signed in, and close it; if the account was blocked, sign in with another one.",
   unsupported: 'yt-dlp cannot fetch this kind of video.',
   network: 'FoulFilterNet could not download the audio. Check that its machine is online.',
   failed: 'yt-dlp could not fetch the audio. Updating yt-dlp often fixes this.',

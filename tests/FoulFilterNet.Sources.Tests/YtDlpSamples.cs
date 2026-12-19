@@ -161,6 +161,46 @@ internal static class YtDlpSamples
 
         """;
 
+    /// <summary>
+    /// W21: <c>--cookies-from-browser firefox:&lt;an empty directory&gt;</c>,
+    /// captured on 2026-12-19 from yt-dlp 2026.08.19 with <c>--simulate</c>. It
+    /// fails while loading the cookies, before any request to YouTube, so the
+    /// error has no <c>[youtube] id:</c> prefix. yt-dlp prints the path's repr,
+    /// hence the doubled backslashes; only the scratch directory was replaced.
+    /// The warning came first, as it does on every run of an old yt-dlp.
+    /// Exit code 1.
+    /// </summary>
+    public const string CookiesDatabaseNotFoundError = """
+        WARNING: Your yt-dlp version (2026.08.19) is older than 90 days!
+                 It is strongly recommended to always use the latest version.
+                 Run "yt-dlp --update" or "yt-dlp -U" to update.
+                 To suppress this warning, add --no-update to your command/config.
+        ERROR: could not find firefox cookies database in 'C:\\scratch\\empty-profile'
+
+        """;
+
+    /// <summary>
+    /// Taken from yt-dlp 2026.08.19's source, not captured: every exception
+    /// raised while reading a browser's cookies is re-raised as
+    /// <c>CookieLoadError('failed to load cookies')</c> in <c>yt_dlp/cookies.py</c>.
+    /// </summary>
+    public const string CookiesFailedToLoadError = """
+        ERROR: failed to load cookies
+
+        """;
+
+    /// <summary>
+    /// Written by hand: cookies were passed but held no sign-in, so yt-dlp
+    /// warns and YouTube then bot-checks. The warning's first sentence is
+    /// verbatim from yt-dlp 2026.08.19's <c>extractor/youtube/_base.py</c>; the
+    /// rest, and its pairing with <see cref="BotCheckError"/>, are in yt-dlp's
+    /// format. The live check with a signed-in profile has not been run (W21).
+    /// </summary>
+    public const string CookiesNoLongerValidWarning = """
+        WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated in the browser as a security measure. For tips on how to effectively export YouTube cookies, refer to  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  .
+
+        """;
+
     /// <summary>Written by hand in yt-dlp's format.</summary>
     public const string TerminatedAccountError = """
         ERROR: [youtube] abcdefghijk: Video unavailable. This video is no longer available because the YouTube account associated with this video has been terminated.

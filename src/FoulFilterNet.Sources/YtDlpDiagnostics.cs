@@ -23,6 +23,14 @@ namespace FoulFilterNet.Sources;
 /// "Requested format is not available" is not an unavailable <em>video</em>,
 /// so the unavailable phrases are specific rather than a bare "not available".
 /// </para>
+/// <para>
+/// One exception to reading only the error lines (W21): yt-dlp's warning that
+/// "the provided YouTube account cookies are no longer valid" is matched in
+/// any line, because it is a warning that comes before the bot-check error it
+/// explains. It and the cookie-load failures are checked after the video's own
+/// faults (unavailable, upcoming) and before the bot check and the sign-in
+/// rules, which expired cookies would otherwise be read as.
+/// </para>
 /// </remarks>
 public static class YtDlpDiagnostics
 {
@@ -76,13 +84,40 @@ public static class YtDlpDiagnostics
         "remote end closed connection",
     ];
 
+    /// <summary>
+    /// yt-dlp failing to read the configured browser's cookies. "could not find
+    /// firefox cookies database in '…'" was captured from 2026.08.19 (it has no
+    /// extractor prefix: it fails before extraction); the others are from that
+    /// version's <c>yt_dlp/cookies.py</c> and option parser, where every read
+    /// failure is re-raised as "failed to load cookies".
+    /// </summary>
+    private static readonly string[] CookieLoadPhrases =
+    [
+        "cookies database",
+        "failed to load cookies",
+        "specified for cookies",
+    ];
+
+    /// <summary>
+    /// Warnings that mean the configured cookies are no good, read in any line.
+    /// The first is verbatim from 2026.08.19's <c>extractor/youtube/_base.py</c>;
+    /// without SQLite yt-dlp warns and carries on with no cookies at all.
+    /// </summary>
+    private static readonly string[] CookieWarningPhrases =
+    [
+        "account cookies are no longer valid",
+        "without sqlite3 support",
+    ];
+
     private const string MissingJsRuntimePhrase = "no supported javascript runtime";
 
     private const string BotCheckPhrase = "not a bot";
 
     /// <summary>
-    /// Where yt-dlp's advice to pass cookies begins. This tool never passes
-    /// cookies, so the advice (and its two wiki links) is noise in the overlay.
+    /// Where yt-dlp's advice to pass cookies begins. The advice (and its two
+    /// wiki links) is noise in the overlay either way: signed out, cookies are
+    /// a setting the user turns on, not a flag they add (README, "Signed-in
+    /// fetches"); signed in, they are already being passed.
     /// </summary>
     private const string CookieAdvice = " Use --cookies";
 
@@ -103,6 +138,11 @@ public static class YtDlpDiagnostics
         if (Mentions(evidence, UpcomingPhrases))
         {
             return WebAudioFailure.Unsupported;
+        }
+
+        if (Mentions(evidence, CookieLoadPhrases) || Mentions(standardError, CookieWarningPhrases))
+        {
+            return WebAudioFailure.CookiesInvalid;
         }
 
         if (evidence.Contains(BotCheckPhrase, StringComparison.OrdinalIgnoreCase))

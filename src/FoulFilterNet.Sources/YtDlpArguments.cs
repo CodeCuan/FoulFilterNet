@@ -61,10 +61,16 @@ public static class YtDlpArguments
     /// <param name="video">The video.</param>
     /// <param name="directory">Where the audio goes.</param>
     /// <param name="denoPath">Deno's location, when not left to yt-dlp's own search.</param>
+    /// <param name="cookiesFromBrowser">yt-dlp's browser spec to read a signed-in
+    /// session from (<see cref="SourcesOptions.CookiesFromBrowser"/>); blank
+    /// fetches signed out. It comes from configuration only, and travels as the
+    /// one element after its flag, which optparse binds as the value even if it
+    /// starts with <c>-</c>.</param>
     public static IReadOnlyList<string> ForFetch(
         VideoRef video,
         string directory,
-        string? denoPath = null
+        string? denoPath = null,
+        string? cookiesFromBrowser = null
     )
     {
         ArgumentNullException.ThrowIfNull(video);
@@ -76,6 +82,12 @@ public static class YtDlpArguments
         {
             arguments.Add("--js-runtimes");
             arguments.Add($"deno:{denoPath}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(cookiesFromBrowser))
+        {
+            arguments.Add("--cookies-from-browser");
+            arguments.Add(cookiesFromBrowser);
         }
 
         arguments.AddRange([

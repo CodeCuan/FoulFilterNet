@@ -474,6 +474,90 @@ public sealed class WhenYtDlpFails : IDisposable
 }
 
 /// <summary>
+/// W21: with a signed-in session configured, a bot check means this account is
+/// not good enough, which the user fixes the same way as expired cookies.
+/// </summary>
+public sealed class WhenSignedInFetchesFail : IDisposable
+{
+    private const string Spec = "firefox:/data/firefox-profile";
+
+    private static readonly VideoRef Video = VideoRef.Create("youtube", "jNQXAC9IVRw");
+
+    private readonly ScratchDirectory _scratch = new();
+    private readonly FakeProcessRunner _runner = new();
+    private readonly WebAudioException _thrown;
+
+    public WhenSignedInFetchesFail()
+    {
+        _thrown = Fetch(Spec, YtDlpSamples.BotCheckError);
+        _runner.Calls.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void BlamesTheCookiesForABotCheck() =>
+        _thrown.Kind.ShouldBe(WebAudioFailure.CookiesInvalid);
+
+    [Fact]
+    public void StillGivesYtDlpsOwnSentence() =>
+        _thrown.Reason.ShouldBe(
+            "Sign in to confirm you’re not a bot. This helps protect our community."
+        );
+
+    [Fact]
+    public void AdvisesSigningTheProfileInAgain() =>
+        _thrown.Message.ShouldContain("Sources:CookiesFromBrowser");
+
+    [Fact]
+    public void AdvisesAnotherAccountIfThisOneIsBlocked() =>
+        _thrown.Message.ShouldContain("another one");
+
+    [Fact]
+    public void HandsYtDlpTheConfiguredSpec() =>
+        _runner
+            .Calls[0]
+            .Arguments.ShouldBe(YtDlpArguments.ForFetch(Video, _scratch.Path, null, Spec));
+
+    [Fact]
+    public void ReportsACookieLoadFailureAsCookiesInvalid() =>
+        Fetch(Spec, YtDlpSamples.CookiesDatabaseNotFoundError)
+            .Kind.ShouldBe(WebAudioFailure.CookiesInvalid);
+
+    [Fact]
+    public void KeepsAnUnavailableVideoUnavailable() =>
+        Fetch(Spec, YtDlpSamples.NonexistentVideoError).Kind.ShouldBe(WebAudioFailure.Unavailable);
+
+    [Fact]
+    public void KeepsTheAgeCheckAsSignInRequired() =>
+        Fetch(Spec, YtDlpSamples.AgeRestrictedError).Kind.ShouldBe(WebAudioFailure.SignInRequired);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void KeepsTheBotCheckWhenSignedOut(string? spec) =>
+        Fetch(spec, YtDlpSamples.BotCheckError).Kind.ShouldBe(WebAudioFailure.BotCheck);
+
+    [Fact]
+    public void GivesNoCookieAdviceWhenSignedOut() =>
+        Fetch(null, YtDlpSamples.BotCheckError)
+            .Message.ShouldNotContain("Sources:CookiesFromBrowser");
+
+    private WebAudioException Fetch(string? spec, string standardError)
+    {
+        _runner.On("yt-dlp", FakeYtDlp.FailsAfterAPartialFile(1, standardError));
+
+        return Should.Throw<WebAudioException>(() =>
+            new YtDlpAudioSource(_runner, new SourcesOptions { CookiesFromBrowser = spec })
+                .FetchAudioAsync(Video, _scratch.Path)
+                .GetAwaiter()
+                .GetResult()
+        );
+    }
+
+    public void Dispose() => _scratch.Dispose();
+}
+
+/// <summary>
 /// Without Deno, YouTube can hide the formats and <c>bestaudio</c> finds none.
 /// The generic "Requested format is not available" is then really a missing
 /// runtime, and saying so is the only useful advice.

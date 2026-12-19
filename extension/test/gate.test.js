@@ -836,7 +836,8 @@ describe('gateOverlay: failures', () => {
     ['js_runtime_missing', /needs Deno/],
     ['unavailable', /not available/],
     ['sign_in_required', /signed-in viewer/],
-    ['bot_check', /automated requests from this network/],
+    ['bot_check', /refusing signed-out requests from this network/],
+    ['cookies_invalid', /sign-in has expired or been blocked/],
     ['unsupported', /cannot fetch this kind of video/],
     ['network', /online/],
     ['failed', /Updating yt-dlp/],
@@ -850,8 +851,17 @@ describe('gateOverlay: failures', () => {
     assert.doesNotMatch(failed('bot_check').detail, /age-restricted|private|members-only/);
   });
 
-  it('says the bot check usually clears by itself', () => {
-    assert.match(failed('bot_check').detail, /clears/);
+  it('points the bot check at signed-in fetches rather than waiting', () => {
+    assert.match(failed('bot_check').detail, /Signed-in fetches/);
+    assert.doesNotMatch(failed('bot_check').detail, /clears/);
+  });
+
+  it('tells an expired sign-in to check the Firefox profile', () => {
+    assert.match(failed('cookies_invalid').detail, /Firefox profile/);
+  });
+
+  it('suggests another account when the sign-in was blocked', () => {
+    assert.match(failed('cookies_invalid').detail, /another one/);
   });
 
   it('adds the server\'s reason to the advice', () => {
