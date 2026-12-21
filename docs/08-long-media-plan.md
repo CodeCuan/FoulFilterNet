@@ -118,12 +118,14 @@ are in.
   deprecation warning; check both). It deletes the file on every outcome.
 - **Mute becomes one filter:**
   `volume='if(between(t,a,b)+between(t,c,d)+…,0,1)':eval=frame`, built with the
-  same `Times.ToRepr` timestamps. **Open: needs the user's yes before L03
-  starts.** It breaks the character-for-character Python parity for mute
-  only; bleep and remove keep their Python graphs. If the user says no, L03 is
-  the script file alone. If yes, update the parity tests, and replace them with a
-  test that renders a real file and checks that exactly the Hit spans are
-  silent, to the sample, and that nothing outside them has changed.
+  same `Times.ToRepr` timestamps. **The user said yes on 2026-12-21.** It
+  breaks the character-for-character Python parity for mute only; bleep and
+  remove keep their Python graphs. So update the parity tests, and replace them
+  with a test that renders a real file and checks that exactly the Hit spans
+  are silent, to the sample, and that nothing outside them has changed.
+  (Done in L03, with one correction found on the way: FFmpeg mutes whole
+  decoded frames, both graphs alike, so "exactly the Hit spans" is exactly the
+  frames that start inside a Hit. See L03's row in STATUS.md.)
   - Check that `eval=frame` mutes the same samples as the per-Hit chain did.
     The old graph's `enable` is evaluated per frame too, so compare the two
     renders.
