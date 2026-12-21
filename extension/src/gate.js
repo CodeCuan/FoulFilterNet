@@ -89,7 +89,7 @@ const FATAL_ERROR_KINDS = Object.freeze(['audio']);
  * @property {PageState} page  The page watcher's state.
  * @property {WatchView | null} view  The latest view for this generation; null before the first answer.
  * @property {GateError | null} [error]  The latest heartbeat failed, or the audio graph could not be built.
- * @property {boolean} [unfiltered]  The user chose "Watch unfiltered" for this video.
+ * @property {boolean} [unfiltered]  The user chose "Play now" for this video.
  * @property {'closed' | 'open'} [failPolicy]  Default `closed`.
  * @property {number} position  `video.currentTime`, seconds.
  * @property {number} [playbackRate]  `video.playbackRate`; default 1.
@@ -118,7 +118,7 @@ const FATAL_ERROR_KINDS = Object.freeze(['audio']);
  * @property {string} title
  * @property {string} detail
  * @property {number | null} percent  0-99 while transcribing towards the resume threshold, else null.
- * @property {boolean} showUnfiltered  Offer the "Watch unfiltered" button.
+ * @property {boolean} showUnfiltered  Offer the "Play now" button.
  */
 
 /**

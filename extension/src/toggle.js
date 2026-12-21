@@ -52,6 +52,33 @@ export function switchView(enabled) {
 }
 
 /**
+ * The dot beside the under-player switch (D07), by session.js's
+ * `toggle.status`. The colours are session.js's badge colours, so the dot and
+ * the toolbar badge agree; they are spelled out here because session.js
+ * imports this module.
+ */
+const STATUS_VIEWS = Object.freeze({
+  off: { color: OFF_COLOR, pulse: false, title: 'Off: this video plays unfiltered.' },
+  idle: { color: '#5f6368', pulse: false, title: 'Nothing to filter right now.' },
+  preparing: { color: '#1a73e8', pulse: true, title: 'Preparing: the video plays when enough has been heard.' },
+  problem: { color: '#d93025', pulse: false, title: 'Something is wrong: the panel over the video says what.' },
+  filtering: { color: '#188038', pulse: false, title: 'Filtering: this part has been heard and swearing is censored.' },
+  'catching-up': {
+    color: '#e37400',
+    pulse: true,
+    title: 'Catching up: this part plays unfiltered until it has been heard. Swearing already heard is still censored.',
+  },
+});
+
+/**
+ * @param {string | undefined} status
+ * @returns {{ color: string, pulse: boolean, title: string }}
+ */
+export function statusView(status) {
+  return Object.hasOwn(STATUS_VIEWS, status ?? '') ? STATUS_VIEWS[/** @type {keyof STATUS_VIEWS} */ (status)] : STATUS_VIEWS.idle;
+}
+
+/**
  * The popup's one line under the switch. When on, the active tab's toolbar
  * title is the best account of what is happening there (each YouTube tab
  * keeps it current); when off it is not consulted, since the tab may not have

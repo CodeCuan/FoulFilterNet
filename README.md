@@ -329,7 +329,7 @@ Its options are: the **server URL** (`http://localhost:8000` by default — any
 other origin is requested as a Chrome permission when you save it), **Filter
 YouTube videos** on or off, the **censor method** (`silence` or `bleep`; there
 is no `remove` live, as there is none for video files), what happens **when a
-video cannot be filtered** (hold it and offer to watch unfiltered, which is V1's
+video cannot be filtered** (hold it and offer **Play now**, which is V1's
 only answer), a **timing offset** of ±500 ms for a viewer whose output
 latency needs it, and the launcher: **Switch FoulFilterNet on and off with
 Doorman** (on by default) and the **Launcher (Doorman) URL**
@@ -359,11 +359,16 @@ which is how a native run behaves; turn **Switch FoulFilterNet on and off with
 Doorman** off in the options to skip Doorman altogether.
 
 The toolbar badge says what the extension is doing on that tab: `✓` filtering,
-`…` preparing, `AD` standing aside for an ad, `MUTE` the miniplayer muted, `OFF`
-disabled or watching unfiltered, `!` something is wrong; its tooltip says more.
+`…` preparing, `»` catching up after **Play now**, `AD` standing aside for an ad,
+`MUTE` the miniplayer muted, `OFF` disabled, `!` something is wrong; its tooltip
+says more. The switch under the player has a dot that says the same: green
+filtering, amber catching up, blue preparing, red a problem, grey otherwise.
 An overlay appears over the player only while playback is being held, gives the
-reason, and offers **Watch unfiltered** for that video (and **Enable sound**
-when Chrome has suspended the page's audio until a click).
+reason, and offers **Play now** for that video (and **Enable sound** when
+Chrome has suspended the page's audio until a click). **Play now** plays at
+once without waiting, but the filter keeps listening: whatever it has heard is
+censored, and a stretch it has not heard yet plays as it is until it catches
+up.
 
 [`extension/README.md`](extension/README.md) has the module layout, the rules
 its code follows, and how to run its tests.
@@ -385,7 +390,8 @@ its code follows, and how to run its tests.
   would be audible.
 - **Fail-closed.** If the server is unreachable, the video cannot be fetched, it
   is a livestream, or the transcription cannot keep up, playback is held and the
-  overlay says why. **Watch unfiltered** releases it for that video only.
+  overlay says why. **Play now** releases it for that video only; filtering
+  carries on behind it and catches up wherever it can.
 - **Sessions are per video and shared**: two tabs on the same video share one
   session and one fetch. A session with no heartbeat for 2 minutes is cancelled,
   a complete one is kept for 30 minutes, and a failed one is kept for a minute

@@ -354,7 +354,7 @@ describe('session: settings', () => {
   });
 });
 
-describe('session: Watch unfiltered', () => {
+describe('session: Play now', () => {
   it('sets unfiltered while watching', () => {
     assert.equal(reduceSession(watching(), { type: 'unfiltered' }).unfiltered, true);
   });
@@ -695,8 +695,8 @@ describe('session: whether to heartbeat', () => {
     assert.equal(shouldHeartbeat(run(loaded(), onPage({ phase: 'leaving', videoId: null }))), false);
   });
 
-  it('does not once unfiltered', () => {
-    assert.equal(shouldHeartbeat(reduceSession(watching(), { type: 'unfiltered' })), false);
+  it('keeps going after Play now, so the filter catches up', () => {
+    assert.equal(shouldHeartbeat(reduceSession(watching(), { type: 'unfiltered' })), true);
   });
 
   it('does not after the audio failed', () => {
@@ -771,8 +771,8 @@ describe('session: when the next heartbeat is due', () => {
     assert.equal(nextHeartbeatAt(run(loaded(), onPage({ phase: 'idle', videoId: null }))), null);
   });
 
-  it('is never once unfiltered', () => {
-    assert.equal(nextHeartbeatAt(reduceSession(answered(watching()), { type: 'unfiltered' })), null);
+  it('is still due after Play now', () => {
+    assert.notEqual(nextHeartbeatAt(reduceSession(answered(watching()), { type: 'unfiltered' })), null);
   });
 
   it('is the give-up time while one is in flight', () => {
@@ -1154,7 +1154,7 @@ describe('session: suspended audio', () => {
     assert.equal(deriveSession(suspended(), media()).overlay.showEnable, true);
   });
 
-  it('still offers Watch unfiltered', () => {
+  it('still offers Play now', () => {
     assert.equal(deriveSession(suspended(), media()).overlay.showUnfiltered, true);
   });
 
@@ -1228,12 +1228,20 @@ describe('session: censor mode', () => {
     assert.equal(mode(reduceSession(covered(), onPage({ adShowing: true }))), 'open');
   });
 
-  it('opens when unfiltered', () => {
-    assert.equal(mode(reduceSession(covered(), { type: 'unfiltered' })), 'open');
+  it('filters after Play now, so every Hit heard so far is censored', () => {
+    assert.equal(mode(reduceSession(covered(), { type: 'unfiltered' })), 'filter');
   });
 
-  it('opens when unfiltered even while an error would hold', () => {
-    assert.equal(mode(reduceSession(errored(watching()), { type: 'unfiltered' })), 'open');
+  it('filters after Play now even while an error would hold', () => {
+    assert.equal(mode(reduceSession(errored(watching()), { type: 'unfiltered' })), 'filter');
+  });
+
+  it('still opens for an ad after Play now', () => {
+    assert.equal(mode(reduceSession(reduceSession(covered(), { type: 'unfiltered' }), onPage({ adShowing: true }))), 'open');
+  });
+
+  it('still mutes with no element after Play now', () => {
+    assert.equal(mode(reduceSession(watching({ hasVideoElement: false }), { type: 'unfiltered' })), 'mute');
   });
 
   it('opens when disabled', () => {
@@ -1311,7 +1319,7 @@ describe('session: the miniplayer', () => {
     assert.equal(deriveSession(idle(), media()).overlay.title, 'FoulFilter muted the miniplayer');
   });
 
-  it('offers no Watch unfiltered button for it', () => {
+  it('offers no Play now button for it', () => {
     assert.equal(deriveSession(idle(), media()).overlay.showUnfiltered, false);
   });
 
@@ -1487,12 +1495,21 @@ describe('session: badge', () => {
     assert.equal(badge(reduceSession(answered(watching()), audioFailed)).text, '!');
   });
 
-  it('says OFF when watching unfiltered', () => {
-    assert.equal(badge(reduceSession(watching(), { type: 'unfiltered' })).text, 'OFF');
+  it('says ✓ after Play now once the playhead is heard', () => {
+    assert.equal(badge(reduceSession(answered(watching()), { type: 'unfiltered' }), media({ position: 10 })).text, '✓');
   });
 
-  it('says why in its tooltip when watching unfiltered', () => {
-    assert.match(badge(reduceSession(watching(), { type: 'unfiltered' })).title, /unfiltered/);
+  it('says » after Play now while the playhead is ahead of what is heard', () => {
+    assert.equal(badge(reduceSession(answered(watching()), { type: 'unfiltered' }), media({ position: 100 })).text, '»');
+  });
+
+  it('says it is catching up in its tooltip while ahead', () => {
+    assert.match(badge(reduceSession(answered(watching()), { type: 'unfiltered' }), media({ position: 100 })).title, /catching up/);
+  });
+
+  it('is amber while catching up', () => {
+    const s = reduceSession(answered(watching()), { type: 'unfiltered' });
+    assert.equal(badge(s, media({ position: 100 })).color, BADGE_COLORS.muted);
   });
 
   it('says AD during an ad', () => {
@@ -1676,9 +1693,9 @@ describe('session: a seek (W17)', () => {
     assert.deepEqual([nextHeartbeatAt(s), heartbeatDue(s, 1e9)], [null, false]);
   });
 
-  it('sends nothing once unfiltered', () => {
+  it('still sends one at once after a seek after Play now', () => {
     const s = reduceSession(reduceSession(answered(watching()), { type: 'unfiltered' }), seek);
-    assert.equal(heartbeatDue(s, 1e9), false);
+    assert.equal(heartbeatDue(s, 1e9), true);
   });
 
   it('carries the new playhead', () => {
@@ -1767,11 +1784,13 @@ describe('session: the on/off toggle (D01)', () => {
   });
 
   it('shows the under-player switch on a watch page', () => {
-    assert.deepEqual(deriveSession(watching(), media()).toggle, { visible: true, enabled: true });
+    const t = deriveSession(watching(), media()).toggle;
+    assert.deepEqual([t.visible, t.enabled], [true, true]);
   });
 
   it('shows the under-player switch off when disabled', () => {
-    assert.deepEqual(deriveSession(run(off, onPage()), media()).toggle, { visible: true, enabled: false });
+    const t = deriveSession(run(off, onPage()), media()).toggle;
+    assert.deepEqual([t.visible, t.enabled], [true, false]);
   });
 
   it('hides the under-player switch away from a watch page', () => {
@@ -1780,6 +1799,53 @@ describe('session: the on/off toggle (D01)', () => {
 
   it('hides the under-player switch until the settings are loaded', () => {
     assert.equal(deriveSession(notLoaded, media()).toggle.visible, false);
+  });
+});
+
+describe('session: the status beside the switch (D07)', () => {
+  const status = (state, m = media()) => deriveSession(state, m).toggle.status;
+  const playNow = (state) => reduceSession(state, { type: 'unfiltered' });
+
+  it('is off when switched off', () => {
+    assert.equal(status(run(loaded({ enabled: false }), onPage())), 'off');
+  });
+
+  it('is preparing while the gate holds to prepare', () => {
+    assert.equal(status(watching()), 'preparing');
+  });
+
+  it('is a problem while the gate holds for an error', () => {
+    assert.equal(status(errored(watching())), 'problem');
+  });
+
+  it('is filtering while the playhead is heard', () => {
+    assert.equal(status(answered(watching()), media({ position: 10 })), 'filtering');
+  });
+
+  it('is filtering throughout a complete video', () => {
+    assert.equal(status(answered(watching(), view({ state: 'complete' })), media({ position: 600 })), 'filtering');
+  });
+
+  it('is catching up after Play now while the playhead is ahead', () => {
+    assert.equal(status(playNow(answered(watching())), media({ position: 100 })), 'catching-up');
+  });
+
+  it('is catching up after Play now before the first answer', () => {
+    assert.equal(status(playNow(watching())), 'catching-up');
+  });
+
+  it('becomes filtering after Play now once the filter has caught up', () => {
+    const s = answered(playNow(watching()), view({ coverage: [[0, 130]] }));
+    assert.equal(status(s, media({ position: 100 })), 'filtering');
+  });
+
+  it('is a problem after Play now when the video failed', () => {
+    const s = answered(playNow(watching()), view({ state: 'failed', coverage: [], hits: [] }));
+    assert.equal(status(s), 'problem');
+  });
+
+  it('is idle during an ad', () => {
+    assert.equal(status(answered(watching({ adShowing: true }))), 'idle');
   });
 });
 
@@ -1842,7 +1908,7 @@ describe('session: waiting for Doorman to start the service (D04)', () => {
     assert.match(deriveSession(waiting(), media()).overlay.detail, /plays as soon as/);
   });
 
-  it('still offers Watch unfiltered', () => {
+  it('still offers Play now', () => {
     assert.equal(deriveSession(waiting(), media()).overlay.showUnfiltered, true);
   });
 
@@ -1879,7 +1945,7 @@ describe('session: waiting for Doorman to start the service (D04)', () => {
     assert.equal(nextHeartbeatAt(s), 0);
   });
 
-  it('keeps Watch unfiltered across the start', () => {
+  it('keeps Play now across the start', () => {
     const s = reduceSession(reduceSession(waiting(), { type: 'unfiltered' }), ready);
     assert.equal(s.unfiltered, true);
   });

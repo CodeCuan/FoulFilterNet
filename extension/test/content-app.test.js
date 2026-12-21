@@ -852,14 +852,14 @@ describe('content app: a suspended context', () => {
   });
 });
 
-describe('content app: Watch unfiltered', () => {
-  it('opens the graph', async () => {
+describe('content app: Play now', () => {
+  it('keeps the graph filtering, so Hits already heard are censored', async () => {
     const h = await start({ server: () => ({ ok: false, error: { kind: 'unreachable' } }) });
     await h.clock.advance(0);
     await h.play();
     h.overlayCallbacks.onUnfiltered();
     await flush();
-    assert.equal(h.app.censor.mode, 'open');
+    assert.equal(h.app.censor.mode, 'filter');
   });
 
   it('plays the video inside the click', async () => {
@@ -877,19 +877,19 @@ describe('content app: Watch unfiltered', () => {
     assert.equal(h.video.paused, false);
   });
 
-  it('stops heartbeating', async () => {
+  it('keeps heartbeating, so the filter catches up', async () => {
     const h = await start();
     await h.clock.advance(0);
     h.overlayCallbacks.onUnfiltered();
     await h.clock.advance(5000);
-    assert.equal(h.heartbeats.length, 1);
+    assert.ok(h.heartbeats.length > 1);
   });
 
-  it('says OFF on the badge', async () => {
+  it('does not say OFF on the badge', async () => {
     const h = await start();
     h.overlayCallbacks.onUnfiltered();
     await flush();
-    assert.equal(h.badge.text, 'OFF');
+    assert.notEqual(h.badge.text, 'OFF');
   });
 
   it('lasts only until the next video', async () => {
@@ -1289,7 +1289,12 @@ describe('content app: the on/off toggle (D01)', () => {
 
   it('shows the switch on', async () => {
     const h = await start();
-    assert.deepEqual(h.switchModel.model, { visible: true, enabled: true });
+    assert.deepEqual([h.switchModel.model.visible, h.switchModel.model.enabled], [true, true]);
+  });
+
+  it('hands the switch its status', async () => {
+    const h = await start();
+    assert.equal(typeof h.switchModel.model.status, 'string');
   });
 
   it('shows the switch off when disabled', async () => {

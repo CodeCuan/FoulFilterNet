@@ -11,7 +11,8 @@
 //   `revision`: echoed back as `session`/`since` for cheap polling (W10).
 // - `lastError`, `consecutiveErrors`: the heartbeat's failures since the
 //   last good reply.
-// - `unfiltered`: the user chose "Watch unfiltered" (for this generation).
+// - `unfiltered`: the user chose "Play now" (for this generation): the gate
+//   stops waiting, but filtering goes on (see "Decided (D07)").
 // - `settings`, `settingsLoaded`.
 // - `audio`: the Web Audio graph of the current <video> element:
 //   `detached` (not attached yet), `running`, `suspended` (autoplay policy:
@@ -25,7 +26,7 @@
 // Events:
 //   {type: 'page', page}                         the page watcher's state changed
 //   {type: 'settings', settings}                 loaded or changed
-//   {type: 'unfiltered'}                         "Watch unfiltered" clicked
+//   {type: 'unfiltered'}                         "Play now" clicked
 //   {type: 'audio', ok: true, state}             attached; the context's state after resume()
 //   {type: 'audio', ok: false, error}            attach refused
 //   {type: 'audio-detached'}                     the <video> element changed
@@ -52,7 +53,7 @@
 //   it alive, picks up an edited Bad Words List, and retries a failed
 //   session soon after the server's 1 min retention. It carries on during a
 //   hold and while paused (transcription keeps going ahead). None when
-//   disabled, unfiltered, not watching (idle, leaving), before the settings
+//   disabled, not watching (idle, leaving), before the settings
 //   are loaded, or when the element's audio failed (nothing can be censored
 //   until a reload; a later successful attach resumes them). One heartbeat
 //   at a time; one lost for INFLIGHT_TIMEOUT_MS counts as a `timeout` error.
@@ -67,7 +68,7 @@
 //   errors once the view is `complete`. An audio error always goes through.
 // - `audio: suspended` holds the video (a context that is not running means
 //   silence) with "Click to enable FoulFilter" instead of the gate's reason.
-// - Censor mode: `open` when disabled, during an ad, or unfiltered; `mute`
+// - Censor mode: `open` when disabled or during an ad; `mute`
 //   whenever the page is not `watching` (leaving, and idle: the miniplayer),
 //   while the gate holds (the video should be paused; a play press cannot
 //   leak), and with no element; else `filter`.
@@ -82,7 +83,7 @@
 //
 // Decided (D01, the on/off switch):
 // - Moving the switch either way forgets the video as a navigation does
-//   (view, Hits, errors, "Watch unfiltered", the heartbeat in flight), but
+//   (view, Hits, errors, "Play now", the heartbeat in flight), but
 //   keeps the page and the element's audio. Off then has nothing left that
 //   could hold or complain, and a reply to a heartbeat sent before it is
 //   dropped. On starts the current video afresh, heartbeating at once: the
@@ -116,8 +117,23 @@
 // - Entering the wait forgets the failures and the heartbeat in flight (the
 //   service was down because it was off). Leaving it (ready, a crash, an
 //   unreachable Doorman) does the same and heartbeats at once, so filtering
-//   starts without a reload. "Watch unfiltered" survives both.
+//   starts without a reload. "Play now" survives both.
 // - The snapshot is about the service, so a navigation keeps it.
+//
+// Decided (D07, "Play now" catches up):
+// - "Play now" (once "Watch unfiltered") only stops the gate waiting. Before
+//   D07 it also stopped the heartbeats and opened the graph, so the server
+//   dropped the session at its 2 min idle timeout and nothing was ever
+//   censored. Now heartbeats go on, so the server keeps hearing from the
+//   playhead, and the censor mode stays `filter`: every Hit heard so far is
+//   censored, and a stretch not heard yet plays as it is until the filter
+//   catches up. The identifiers keep the old name (`unfiltered`); what the
+//   user sees says "Play now".
+// - `toggle.status` is the dot beside the switch: `off`, `idle` (an ad, or
+//   nothing to filter), `preparing` (the gate holds to wait), `problem`
+//   (holding for an error, or a failed or unsupported video), `filtering`
+//   (the playhead is heard), and `catching-up` (playing a stretch not yet
+//   heard: only after "Play now", or with failPolicy `open`).
 //
 // Decided (W17, time to first play):
 // - A seek makes the next heartbeat due at once (or as soon as the one in
@@ -210,7 +226,9 @@ import { OFF_COLOR, OFF_TITLE } from './toggle.js';
  * @property {OverlayModel & { showEnable?: boolean }} overlay
  * @property {Badge} badge
  * @property {boolean} miniplayer  The miniplayer is playing and muted.
- * @property {{ visible: boolean, enabled: boolean }} toggle  The under-player switch.
+ * @property {{ visible: boolean, enabled: boolean, status: SwitchStatus }} toggle  The under-player switch and its dot.
+ *
+ * @typedef {'off' | 'idle' | 'preparing' | 'problem' | 'filtering' | 'catching-up'} SwitchStatus
  *
  * @typedef {{ action: 'hold', reason: 'audio-suspended', heldByUs: true, resume: false }} SessionHold
  */
@@ -512,7 +530,6 @@ export function shouldHeartbeat(state) {
     state.settings.enabled &&
     state.page.phase === 'watching' &&
     state.videoId !== null &&
-    !state.unfiltered &&
     state.audio.status !== 'failed'
   );
 }
@@ -666,7 +683,6 @@ function censorMode(state, gate) {
   if (!state.settings.enabled) return 'open';
   if (page.phase !== 'watching') return 'mute';
   if (page.adShowing) return 'open';
-  if (state.unfiltered) return 'open';
   if (gate.action === 'hold') return 'mute';
   if (!page.hasVideoElement) return 'mute';
   return 'filter';
@@ -715,13 +731,45 @@ function badge(text, color, title) {
 }
 
 /**
+ * Whether the Coverage takes in the playhead, so it is being filtered.
+ *
+ * @param {SessionState} state
+ * @param {Media} media
+ */
+function playheadHeard(state, media) {
+  const view = state.view;
+  if (view === null) return false;
+  return view.state === 'complete' || coveredRunEnd(view.coverage, media.position) !== null;
+}
+
+/** @param {SessionState} state */
+function videoFailed(state) {
+  return state.view?.state === 'failed' || state.view?.state === 'unsupported';
+}
+
+/**
+ * @param {SessionState} state
+ * @param {GateDecision | SessionHold} gate
+ * @param {Media} media
+ * @returns {SwitchStatus}
+ */
+function switchStatus(state, gate, media) {
+  if (!state.settings.enabled) return 'off';
+  if (state.page.phase !== 'watching' || state.page.adShowing) return 'idle';
+  if (gate.action === 'hold') return PROBLEM_REASONS.includes(gate.reason) ? 'problem' : 'preparing';
+  if (videoFailed(state) || state.audio.status === 'failed') return 'problem';
+  return playheadHeard(state, media) ? 'filtering' : 'catching-up';
+}
+
+/**
  * @param {SessionState} state
  * @param {GateDecision | SessionHold} gate
  * @param {OverlayModel} overlay
  * @param {boolean} miniplayer
+ * @param {Media} media
  * @returns {Badge}
  */
-function badgeFor(state, gate, overlay, miniplayer) {
+function badgeFor(state, gate, overlay, miniplayer, media) {
   const page = state.page;
   if (!state.settingsLoaded) return badge('', BADGE_COLORS.idle, 'FoulFilter');
   if (!state.settings.enabled) {
@@ -729,7 +777,6 @@ function badgeFor(state, gate, overlay, miniplayer) {
   }
   if (miniplayer) return badge('MUTE', BADGE_COLORS.muted, `${MINIPLAYER_OVERLAY.title}. ${MINIPLAYER_OVERLAY.detail}`);
   if (page.phase !== 'watching') return badge('', BADGE_COLORS.idle, 'FoulFilter');
-  if (state.unfiltered) return badge('OFF', BADGE_COLORS.off, 'FoulFilter: watching this video unfiltered.');
   if (page.adShowing) return badge('AD', BADGE_COLORS.idle, 'FoulFilter stands aside while an ad plays.');
   if (gate.action === 'hold') {
     const title = `FoulFilter: ${overlay.title}${typeof overlay.percent === 'number' ? ` (${overlay.percent}%)` : ''}.`;
@@ -738,6 +785,16 @@ function badgeFor(state, gate, overlay, miniplayer) {
       : badge('…', BADGE_COLORS.preparing, title);
   }
   if (!page.hasVideoElement) return badge('…', BADGE_COLORS.preparing, 'FoulFilter is looking for the video.');
+  if (state.unfiltered && videoFailed(state)) {
+    return badge('!', BADGE_COLORS.problem, 'FoulFilter could not prepare this video, so it plays unfiltered.');
+  }
+  if (state.unfiltered && !playheadHeard(state, media)) {
+    return badge(
+      '»',
+      BADGE_COLORS.muted,
+      'FoulFilter is catching up: this part plays unfiltered until it has been heard. Swearing already heard is still censored.',
+    );
+  }
   const view = state.view;
   const progress = view !== null && view.state !== 'complete' ? ` (${Math.floor(view.progress * 100)}% prepared)` : '';
   return badge('✓', BADGE_COLORS.filtering, `FoulFilter is filtering this video${progress}.`);
@@ -776,11 +833,12 @@ export function deriveSession(state, media) {
     method: state.settings.censorMethod === 'bleep' ? 'bleep' : 'silence',
     offsetMs: state.settings.offsetMs,
     overlay,
-    badge: badgeFor(state, gate, overlay, miniplayer),
+    badge: badgeFor(state, gate, overlay, miniplayer, m),
     miniplayer,
     toggle: {
       visible: state.settingsLoaded && state.page.phase === 'watching',
       enabled: state.settings.enabled,
+      status: state.settingsLoaded ? switchStatus(state, gate, m) : 'idle',
     },
   };
 }

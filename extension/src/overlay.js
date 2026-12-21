@@ -1,5 +1,6 @@
 // The Playback Gate's overlay: a panel over the player saying why the video
-// is held, with a "Watch unfiltered" button. Adapter over an injected
+// is held, with a "Play now" button (D07: once "Watch unfiltered"; the
+// filter now keeps going behind it and catches up). Adapter over an injected
 // document; what it says comes from gate.js's `gateOverlay` (the model).
 //
 // - It lives in a host element appended to `#movie_player`, positioned over
@@ -28,7 +29,10 @@
 /** The host element's id, for finding it in the page while debugging. */
 export const OVERLAY_HOST_ID = 'foulfilter-gate-overlay';
 
-export const UNFILTERED_LABEL = 'Watch unfiltered';
+export const UNFILTERED_LABEL = 'Play now';
+
+export const UNFILTERED_TITLE =
+  'Play straight away. FoulFilter keeps listening and catches up: what it has heard is censored, the rest plays as it is until then.';
 
 export const ENABLE_LABEL = 'Enable sound';
 
@@ -45,7 +49,7 @@ function styleOf(element, properties) {
 /**
  * @param {object} options
  * @param {Document} options.document
- * @param {() => void} options.onUnfiltered  The user clicked "Watch unfiltered".
+ * @param {() => void} options.onUnfiltered  The user clicked "Play now".
  * @param {() => void} [options.onEnable]  The user clicked "Enable sound".
  */
 export function createOverlay({ document, onUnfiltered, onEnable }) {
@@ -111,6 +115,7 @@ export function createOverlay({ document, onUnfiltered, onEnable }) {
   }
 
   const button = makeButton(UNFILTERED_LABEL);
+  button.title = UNFILTERED_TITLE;
   const enableButton = makeButton(ENABLE_LABEL);
   enableButton.hidden = true;
 

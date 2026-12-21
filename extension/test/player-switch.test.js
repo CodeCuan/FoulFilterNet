@@ -226,6 +226,45 @@ describe('player switch: a row of its own above the title', () => {
   });
 });
 
+describe('player switch: the status dot (D07)', () => {
+  const dot = (s) => s.inside().find((e) => e.attributes.get('data-part') === 'status');
+
+  it('has a dot', () => {
+    assert.ok(dot(setup()));
+  });
+
+  it('colours the dot by status', () => {
+    const s = setup();
+    s.sw.render({ ...ON, status: 'catching-up' }, s.below);
+    assert.equal(dot(s).style.get('background'), '#e37400');
+  });
+
+  it('follows the status across renders', () => {
+    const s = setup();
+    s.sw.render({ ...ON, status: 'catching-up' }, s.below);
+    s.sw.render({ ...ON, status: 'filtering' }, s.below);
+    assert.equal(dot(s).style.get('background'), '#188038');
+  });
+
+  it('says what the status means in its tooltip', () => {
+    const s = setup();
+    s.sw.render({ ...ON, status: 'catching-up' }, s.below);
+    assert.match(dot(s).title, /catching up/i);
+  });
+
+  it('puts the status in the switch tooltip too', () => {
+    const s = setup();
+    s.sw.render({ ...ON, status: 'catching-up' }, s.below);
+    assert.match(s.button().title, /catching up/i);
+  });
+
+  it('is idle without a status', () => {
+    const s = setup();
+    s.sw.render(ON, s.below);
+    assert.equal(dot(s).style.get('background'), '#5f6368');
+  });
+});
+
 describe('player switch: what it shows', () => {
   it('is a switch to assistive technology', () => {
     assert.equal(setup().button().getAttribute('role'), 'switch');

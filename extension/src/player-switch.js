@@ -25,11 +25,15 @@
 //   shadow boundary and switch with its light and dark themes; the fallbacks
 //   are the light theme's values.
 // - The click is stopped from reaching YouTube.
+// - A dot after it shows `toggle.status` (D07): green filtering, amber
+//   catching up after "Play now", blue preparing, red a problem, grey
+//   otherwise. It pulses through the Web Animations API, which, unlike a
+//   @keyframes rule, needs no stylesheet a page CSP could refuse.
 
-import { switchView } from './toggle.js';
+import { statusView, switchView } from './toggle.js';
 
 /**
- * @typedef {{ visible: boolean, enabled: boolean }} SwitchModel
+ * @typedef {{ visible: boolean, enabled: boolean, status?: string }} SwitchModel
  *
  * @typedef {object} StyledElement
  * @property {{ setProperty(name: string, value: string, priority?: string): void }} style
@@ -120,7 +124,39 @@ export function createPlayerSwitch({ document, onToggle }) {
   });
   track.append(knob);
   button.append(label, track, state);
-  root.append(button);
+
+  const dot = document.createElement('span');
+  dot.setAttribute('data-part', 'status');
+  styleOf(dot, {
+    display: 'inline-block',
+    width: '8px',
+    height: '8px',
+    'border-radius': '50%',
+    'margin-inline-start': '2px',
+    background: statusView('idle').color,
+  });
+  root.append(button, dot);
+
+  /** @type {string | null} */
+  let shownStatus = null;
+  /** @type {{ cancel(): void } | null} */
+  let pulse = null;
+
+  /** @param {string | undefined} status */
+  function showStatus(status) {
+    const key = status ?? 'idle';
+    if (key === shownStatus) return;
+    shownStatus = key;
+    const view = statusView(key);
+    dot.style.setProperty('background', view.color, 'important');
+    dot.title = view.title;
+    button.title = `${switchView(enabled).title} ${view.title}`;
+    pulse?.cancel();
+    pulse = null;
+    if (view.pulse && typeof dot.animate === 'function') {
+      pulse = dot.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 1400, iterations: Infinity });
+    }
+  }
 
   let enabled = true;
   let shownDisplay = 'none';
@@ -144,6 +180,7 @@ export function createPlayerSwitch({ document, onToggle }) {
     button.setAttribute('aria-label', `${view.label} ${view.state}`);
     track.style.setProperty('background', on ? TRACK_ON : TRACK_OFF, 'important');
     knob.style.setProperty('left', on ? '15px' : '1px', 'important');
+    shownStatus = null;
   }
   show(true);
 
@@ -169,6 +206,7 @@ export function createPlayerSwitch({ document, onToggle }) {
       // render runs on every timeupdate: touch the styles only on a change.
       const on = model?.enabled !== false;
       if (on !== enabled) show(on);
+      showStatus(model?.status);
       const display = model?.visible ? 'flex' : 'none';
       if (display !== shownDisplay) {
         shownDisplay = display;
@@ -181,6 +219,7 @@ export function createPlayerSwitch({ document, onToggle }) {
       if (destroyed) return;
       destroyed = true;
       button.removeEventListener('click', onClick);
+      pulse?.cancel();
       host.remove();
     },
   };

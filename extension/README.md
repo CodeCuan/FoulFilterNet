@@ -113,14 +113,14 @@ All seven live under one `chrome.storage.sync` key, `settings`
 | **Filter YouTube videos** (`enabled`) | on | The on/off switch (above). Off means no heartbeats, no overlay, no hold, and the audio graph is never attached (or is opened, if it was) |
 | **FoulFilterNet server** (`serverUrl`) | `http://localhost:8000` | Any http(s) URL, trimmed, no credentials, query or fragment; another host is a warning, and another origin is requested as a permission when saved (below) |
 | **Censor method** (`censorMethod`) | `silence` | `silence` or `bleep`; `remove` is not available live and is saved as `silence` with a warning (ADR-0004) |
-| **When a video cannot be filtered** (`failPolicy`) | `closed` | V1's only answer: hold it, say why, and offer **Watch unfiltered** |
+| **When a video cannot be filtered** (`failPolicy`) | `closed` | V1's only answer: hold it, say why, and offer **Play now** |
 | **Timing offset** (`offsetMs`) | `0` | Shifts every Hit, positive being later; a whole number of milliseconds, clamped to ±500. The padding is already 150 ms before and 250 ms after, so this is an escape hatch for an unusual output latency |
 | **Switch FoulFilterNet on and off with Doorman** (`launcherEnabled`) | on | The switch also starts and stops the container through Doorman (above). Off for a native run, or a container you start yourself: Doorman is then never called |
 | **Launcher (Doorman) URL** (`launcherUrl`) | `http://localhost:8001` | Same rules as the server URL; another origin is requested as a permission when saved, together with the server's |
 
 The toolbar badge shows what the extension is doing in that tab: `✓` filtering,
-`…` preparing, `AD` standing aside for an ad, `MUTE` the miniplayer muted,
-`OFF` switched off (on every tab) or watching unfiltered, `!` something is
+`…` preparing, `»` catching up after **Play now**, `AD` standing aside for an ad, `MUTE` the miniplayer muted,
+`OFF` switched off (on every tab), `!` something is
 wrong. The overlay in the player appears only while playback is held.
 
 ### A server somewhere other than `localhost:8000`
@@ -157,14 +157,14 @@ extension's Details page if you care.
 | `src/content-loader.js` | adapter (classic) | Content script: loads `src/content.js` as a module |
 | `src/content.js` | adapter (module) | Content script entry point: hands the real browser to `content-app.js`; `localStorage.ffDebug = '1'` on YouTube logs every session event |
 | `src/content-app.js` | adapter (injected everything) | The wiring (W15): page watcher → session reducer → gate controller, censor controller, overlay, the under-player switch, badge and the heartbeat timer; one gate + censor controller per `<video>`; attaches the audio graph on the first `play` |
-| `src/session.js` | pure | The content script's reducer: page, heartbeat replies (generation- and sequence-tagged), settings, "Watch unfiltered", audio attach → state; derives the heartbeat cadence and request, the W13 gate input, censor mode, overlay and badge. Holds the failure policy (error tolerance, miniplayer mute), and the wait while Doorman starts the service |
+| `src/session.js` | pure | The content script's reducer: page, heartbeat replies (generation- and sequence-tagged), settings, "Play now", audio attach → state; derives the heartbeat cadence and request, the W13 gate input, censor mode, overlay and badge. Holds the failure policy (error tolerance, miniplayer mute), and the wait while Doorman starts the service |
 | `src/video-id.js` | pure | `https://www.youtube.com/watch?v=<id>` → the 11-character ID, anything else → null; `isVideoId` |
 | `src/page-state.js` | pure | Page events → `{phase: idle/leaving/watching, videoId, adShowing, hasVideoElement, generation}`; `shouldMute`, `isFilterable` |
 | `src/page.js` | adapter (injected DOM) | `watchPage({document, window, onChange})`: YouTube's navigation events, the `<video>`, `#movie_player.ad-showing`, pagehide → page-state events |
 | `src/coverage.js` | pure | Coverage intervals: `normaliseCoverage` (sort, merge touching), `coveredAhead`, `coveredRunEnd`, `contains` |
 | `src/gate.js` | pure | The Playback Gate: `decideGate(input)` → `{action: hold/release/none, reason, heldByUs, resume}` and `gateOverlay(input)` → what the overlay says |
 | `src/gate-controller.js` | adapter (injected video, clock) | Applies gate decisions to the `<video>`: pauses for a hold, plays only its own holds, tells the user's pauses and play presses from its own |
-| `src/overlay.js` | adapter (injected document) | The overlay in `#movie_player` (closed shadow root) with the "Watch unfiltered" button, and "Enable sound" for a suspended AudioContext |
+| `src/overlay.js` | adapter (injected document) | The overlay in `#movie_player` (closed shadow root) with the "Play now" button, and "Enable sound" for a suspended AudioContext |
 | `src/schedule.js` | pure | Live Censoring's plan: Hits + playhead + rate + audio clock → `{closedNow, events: [{time, gain}]}` on the AudioContext clock for the next 2 s; `isInsideHit`, `samePlan` |
 | `src/audio-graph.js` | adapter (injected AudioContext factory) | One AudioContext per page, never closed; one `MediaElementSource` per `<video>` (WeakMap); programme gain and a 1 kHz bleep gain; `InvalidStateError` → `{kind: 'audio'}` |
 | `src/censor-controller.js` | adapter (injected video, graph, timers) | Re-plans every 100 ms and on media events while really playing (ADR-0007); modes `filter`/`mute`/`open`; skips unchanged plans |

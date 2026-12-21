@@ -11,6 +11,7 @@ import {
   createToggle,
   globalBadge,
   popupStatus,
+  statusView,
   switchView,
 } from '../src/toggle.js';
 
@@ -115,6 +116,42 @@ describe('toggle: switchView', () => {
 
   it('is labelled FoulFilter', () => {
     assert.equal(switchView(true).label, 'FoulFilter');
+  });
+});
+
+describe('toggle: statusView (D07)', () => {
+  const ALL = ['off', 'idle', 'preparing', 'problem', 'filtering', 'catching-up'];
+
+  it('gives every status a colour', () => {
+    assert.ok(ALL.every((s) => /^#[0-9a-f]{6}$/i.test(statusView(s).color)));
+  });
+
+  it('gives every status a tooltip', () => {
+    assert.ok(ALL.every((s) => statusView(s).title.length > 0));
+  });
+
+  it('is green while filtering', () => {
+    assert.equal(statusView('filtering').color, '#188038');
+  });
+
+  it('is amber while catching up', () => {
+    assert.equal(statusView('catching-up').color, '#e37400');
+  });
+
+  it('is red for a problem', () => {
+    assert.equal(statusView('problem').color, '#d93025');
+  });
+
+  it('says catching up plays unfiltered until heard', () => {
+    assert.match(statusView('catching-up').title, /catching up/i);
+  });
+
+  it('pulses only while something is on its way', () => {
+    assert.deepEqual(ALL.filter((s) => statusView(s).pulse), ['preparing', 'catching-up']);
+  });
+
+  it('treats an unknown status as idle', () => {
+    assert.deepEqual(statusView('nonsense'), statusView('idle'));
   });
 });
 

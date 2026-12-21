@@ -123,8 +123,16 @@ describe('overlay: construction', () => {
     assert.equal(setup().overlay.host.style.values.get('position').priority, 'important');
   });
 
-  it('labels the button Watch unfiltered', () => {
+  it('labels the button Play now', () => {
     assert.equal(setup().button().textContent, UNFILTERED_LABEL);
+  });
+
+  it('calls it Play now (D07: the filter keeps going behind it)', () => {
+    assert.equal(UNFILTERED_LABEL, 'Play now');
+  });
+
+  it('says in its tooltip that the filter catches up', () => {
+    assert.match(setup().button().title, /catches up/);
   });
 
   it('makes the button a plain button (not submit)', () => {
@@ -317,7 +325,7 @@ describe('overlay: the Enable sound button (W15)', () => {
     assert.equal(ENABLE_LABEL, 'Enable sound');
   });
 
-  it('comes after the Watch unfiltered button', () => {
+  it('comes after the Play now button', () => {
     assert.deepEqual(withEnable().buttons().map((b) => b.textContent), [UNFILTERED_LABEL, ENABLE_LABEL]);
   });
 

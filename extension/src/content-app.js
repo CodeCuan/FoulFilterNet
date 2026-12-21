@@ -22,7 +22,7 @@
 // - The heartbeat: one timer, set for `nextHeartbeatAt`. When it fires, a
 //   `tick` may give up a lost heartbeat, then a heartbeat is sent if due,
 //   tagged with the generation and sequence number its reply must match.
-// - "Watch unfiltered" dispatches `unfiltered`, resumes the context and
+// - "Play now" dispatches `unfiltered`, resumes the context and
 //   calls `video.play()` inside the click, a user gesture (the gate does not
 //   play a video the user paused). "Enable sound" attaches or resumes the
 //   graph and presses play; the gate controller catches that play under its
@@ -479,7 +479,7 @@ export function startContent({
     get gate() {
       return bound?.gate ?? null;
     },
-    /** "Watch unfiltered", as the overlay's button does it. */
+    /** "Play now", as the overlay's button does it. */
     clickUnfiltered,
     /** "Enable sound", as the overlay's button does it. */
     clickEnable,

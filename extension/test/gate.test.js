@@ -499,7 +499,7 @@ describe('decideGate: standing aside', () => {
   });
 });
 
-describe('decideGate: Watch unfiltered', () => {
+describe('decideGate: Play now', () => {
   it('releases its hold', () => {
     assert.equal(withAhead(0, { unfiltered: true, heldByUs: true }).action, 'release');
   });
@@ -722,15 +722,15 @@ describe('gateOverlay: shown', () => {
     assert.equal(shown({}).visible, true);
   });
 
-  it('offers Watch unfiltered on a hold', () => {
+  it('offers Play now on a hold', () => {
     assert.equal(shown({}).showUnfiltered, true);
   });
 
-  it('offers Watch unfiltered on a failure', () => {
+  it('offers Play now on a failure', () => {
     assert.equal(shown({ view: view({ state: 'failed' }) }).showUnfiltered, true);
   });
 
-  it('offers Watch unfiltered on an error', () => {
+  it('offers Play now on an error', () => {
     assert.equal(shown({ error: { kind: 'unreachable' } }).showUnfiltered, true);
   });
 
