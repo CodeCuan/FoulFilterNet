@@ -168,6 +168,14 @@ The data directory also holds `uploads/`, `outputs/`, `scratch/` and the
 transcript cache `transcripts/`. On startup Web empties `uploads/` and
 `scratch/`; outputs and transcripts are kept.
 
+A job saves each 28 s window it hears in `transcripts/windows/` as it goes, so
+a long file whose job is cancelled, crashes or loses the machine picks up at
+the first window it had not heard when it is run again — with the same model,
+language and Priority Word Pass settings; change any of them and it starts
+over. The windows are deleted once the whole transcript is saved. While it
+hears them, the job's progress says which window it is on and roughly how long
+is left.
+
 `GET /health` answers `{"status":"ok"}`; `GET /config` shows the model, whether
 Smart Cut is really in use, and whether web video is available.
 
