@@ -145,6 +145,36 @@ public static class TranscriptionWindows
     }
 
     /// <summary>
+    /// How many of the first windows of <see cref="Plan"/> of
+    /// <paramref name="plannedSeconds"/> may be heard from an analysis WAV of
+    /// which only <paramref name="writtenSeconds"/> are on disk yet (L01).
+    /// </summary>
+    /// <remarks>
+    /// A window qualifies when it is <b>fully written</b> - its last sample is
+    /// on disk - and <b>fixed</b>: the finished file, however long it turns out
+    /// to be, plans it the same. Being fixed by the written length already
+    /// implies being written (every fixed window ends more than a step before
+    /// that length), so the count is <see cref="FixedPrefixCount"/> of the
+    /// written length. It is capped at what the planned length fixes, because
+    /// that plan's own last two windows depend on the planned length, and
+    /// yt-dlp's claim can be short of the truth.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">A length is negative, NaN or infinite.</exception>
+    public static int HearableWhileWriting(double writtenSeconds, double plannedSeconds)
+    {
+        if (!double.IsFinite(plannedSeconds) || plannedSeconds < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(plannedSeconds),
+                plannedSeconds,
+                "Must be a finite, non-negative number of seconds."
+            );
+        }
+
+        return FixedPrefixCount(Math.Min(writtenSeconds, plannedSeconds));
+    }
+
+    /// <summary>
     /// Join what each window heard, on its own timeline starting at zero, into
     /// one result on the file's timeline.
     /// </summary>

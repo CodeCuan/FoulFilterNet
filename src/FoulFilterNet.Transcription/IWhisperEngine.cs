@@ -96,6 +96,53 @@ public interface IAnalysisAudio : IAsyncDisposable
     );
 }
 
+/// <summary>
+/// An engine that can also open an analysis WAV FFmpeg is still writing, so a
+/// Watch Session can hear the windows already on disk before the conversion
+/// ends (L01). Additive: a separate interface beside
+/// <see cref="IWhisperEngine"/>, so an engine that cannot simply does not
+/// offer it, and the session waits for the whole file as before.
+/// </summary>
+public interface IGrowingAudioEngine
+{
+    /// <summary>
+    /// Open a 16 kHz mono 16-bit PCM WAV that is still being written, planned
+    /// for <paramref name="plannedSeconds"/> - the length yt-dlp claimed, which
+    /// the finished file may not match. Null while the file does not exist or
+    /// its header is not all on disk: ask again shortly. Otherwise the same
+    /// open as <see cref="IWhisperEngine.OpenAsync"/>, model load included.
+    /// </summary>
+    /// <param name="wavPath">The analysis WAV being written.</param>
+    /// <param name="plannedSeconds">The length to plan windows for.</param>
+    /// <param name="priority">As for <see cref="IWhisperEngine.OpenAsync"/>.</param>
+    /// <param name="cancellationToken">Stops the open, including a model load.</param>
+    /// <exception cref="NotSupportedException">The WAV is not 16-bit PCM.</exception>
+    /// <exception cref="InvalidDataException">The file is not a WAV.</exception>
+    Task<IGrowingAnalysisAudio?> OpenGrowingAsync(
+        string wavPath,
+        double plannedSeconds,
+        InferencePriority priority = InferencePriority.Normal,
+        CancellationToken cancellationToken = default
+    );
+}
+
+/// <summary>
+/// Analysis audio that may still be growing on disk. Its
+/// <see cref="IAnalysisAudio.Windows"/> are planned for the length it was
+/// opened with, and a window can be heard once every one of its samples is
+/// written; asking for one sooner throws <see cref="InvalidOperationException"/>.
+/// Which windows are <em>worth</em> hearing early - the ones no later sample
+/// can move - is <see cref="TranscriptionWindows.HearableWhileWriting"/>.
+/// </summary>
+public interface IGrowingAnalysisAudio : IAnalysisAudio
+{
+    /// <summary>
+    /// Seconds of audio on disk now, measured afresh on every read; all of
+    /// <see cref="IAnalysisAudio.DurationSeconds"/> for a finished file.
+    /// </summary>
+    double WrittenSeconds { get; }
+}
+
 /// <summary>The batch path over the windowed contract.</summary>
 public static class WhisperEngineExtensions
 {

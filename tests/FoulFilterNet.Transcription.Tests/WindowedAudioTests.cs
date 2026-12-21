@@ -657,3 +657,70 @@ public sealed class WhenWindowedAudioIsBuiltWithoutCollaborators : IDisposable
 
     private static FakeListener Listen() => new FakeListener(new InferenceLane());
 }
+
+/// <summary>
+/// L01: audio opened over a WAV still being written says how much of it is on
+/// disk, and will not hear a window that is not all there.
+/// </summary>
+public sealed class WhenWindowedAudioIsOverAGrowingWav : IDisposable
+{
+    private readonly TempDirectory _directory = new();
+    private readonly InferenceLane _lane = new();
+    private readonly List<FakeListener> _listeners = [];
+    private readonly WindowedAudio _sut;
+
+    public WhenWindowedAudioIsOverAGrowingWav()
+    {
+        var path = Path.Combine(_directory.Path, "growing.wav");
+        TestWav.WriteGrowing(path, 100L * 16000, (frame, _) => (short)(frame % 30000));
+        _sut = new WindowedAudio(
+            AnalysisWav.OpenGrowingAsync(path, 400.0, CancellationToken.None).Result!,
+            _lane,
+            InferencePriority.High,
+            () =>
+            {
+                var listener = new FakeListener(_lane);
+                _listeners.Add(listener);
+                return listener;
+            }
+        );
+    }
+
+    public void Dispose()
+    {
+        _sut.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        _directory.Dispose();
+    }
+
+    [Fact]
+    public void IsGrowingAudio() => _sut.ShouldBeAssignableTo<IGrowingAnalysisAudio>();
+
+    [Fact]
+    public void SaysHowMuchIsWritten() => _sut.WrittenSeconds.ShouldBe(100.0);
+
+    [Fact]
+    public void PlansThePlannedLength() =>
+        _sut.Windows.Count.ShouldBe(TranscriptionWindows.Plan(400.0).Count);
+
+    [Fact]
+    public async Task HearsAWrittenWindow() =>
+        (
+            await _sut.TranscribeWindowAsync(2, TestContext.Current.CancellationToken)
+        ).Words.ShouldNotBeEmpty();
+
+    [Fact]
+    public async Task RefusesAWindowNotYetWritten() =>
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            _sut.TranscribeWindowAsync(4, TestContext.Current.CancellationToken)
+        );
+
+    [Fact]
+    public async Task BuildsNoListenerForAWindowNotYetWritten()
+    {
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            _sut.TranscribeWindowAsync(4, TestContext.Current.CancellationToken)
+        );
+
+        _listeners.ShouldBeEmpty();
+    }
+}

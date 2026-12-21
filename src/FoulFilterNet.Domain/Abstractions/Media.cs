@@ -69,29 +69,30 @@ public interface IMediaEditor
 }
 
 /// <summary>
-/// An <see cref="IAudioPreparer"/> that can also convert just the start of a
-/// file: exactly the first seconds of what
-/// <see cref="IAudioPreparer.PadStartAsync"/> writes with no offset, sample for
-/// sample, in a fraction of the time the whole file takes.
+/// An <see cref="IAudioPreparer"/> that can write the analysis WAV to a path
+/// the caller chooses, so the caller can read it while it is being written.
 /// </summary>
 /// <remarks>
-/// A Watch Session uses it to hear the first windows of a long video while
-/// the whole file is still converting (W17). It is a separate interface so a
-/// preparer that cannot promise identical samples simply does not offer it,
-/// and the session converts the whole file first as before.
+/// A Watch Session uses it to hear the windows at the viewer's playhead as
+/// soon as they are on disk, instead of waiting for the whole conversion (L01;
+/// it replaced W17's separate head conversion). It is a separate interface so
+/// a preparer that cannot promise the file below simply does not offer it, and
+/// the session waits for <see cref="IAudioPreparer.PadStartAsync"/> as before.
 /// </remarks>
-public interface IAudioHeadPreparer
+public interface IGrowingAudioPreparer
 {
     /// <summary>
-    /// The first <paramref name="seconds"/> of the analysis WAV
-    /// <see cref="IAudioPreparer.PadStartAsync"/> would write for
-    /// <paramref name="audioPath"/> with an offset of zero - the whole of it
-    /// when the file is shorter. Returns the path of a temporary file the
-    /// caller owns and must delete.
+    /// Write exactly the analysis WAV <see cref="IAudioPreparer.PadStartAsync"/>
+    /// would write for <paramref name="audioPath"/> with no offset, to
+    /// <paramref name="outputPath"/>, front to back: every sample, once on
+    /// disk, is final, and the file can be opened for reading (sharing write
+    /// access) while it grows. Only the header's sizes are filled in at the
+    /// end. A render that fails or is cancelled is deleted, if nobody holds it
+    /// open; the caller owns the file either way.
     /// </summary>
-    Task<string> ConvertHeadAsync(
+    Task ConvertToAsync(
         string audioPath,
-        double seconds,
+        string outputPath,
         CancellationToken cancellationToken = default
     );
 }

@@ -115,51 +115,47 @@ internal sealed class FakeAudioSource : IWebAudioSource
         new(Harness.Video, kind, reason, $"yt-dlp failed: {reason}", exitCode: 1);
 }
 
-internal sealed class FakePreparer(string directory) : IAudioPreparer, IAudioHeadPreparer
+internal sealed class FakePreparer(string directory) : IAudioPreparer, IGrowingAudioPreparer
 {
-    /// <summary>What the head WAVs this preparer writes are called, so the fake engine knows one.</summary>
-    public const string HeadPrefix = "ffn_head_";
-
     private int _calls;
-    private int _headCalls;
+    private int _growingCalls;
 
-    public int HeadCalls => Volatile.Read(ref _headCalls);
+    /// <summary>How many conversions were written to a path the session chose.</summary>
+    public int GrowingCalls => Volatile.Read(ref _growingCalls);
 
-    public Exception? HeadFailure { get; set; }
-
-    public Gate? HeadHold { get; set; }
-
-    public ConcurrentQueue<(string Input, double Seconds)> HeadRequests { get; } = new();
-
-    public ConcurrentQueue<string> Heads { get; } = new();
+    public ConcurrentQueue<(string Input, string Output)> GrowingRequests { get; } = new();
 
     /// <summary>The token the whole conversion was given.</summary>
     public CancellationToken WholeToken { get; private set; }
 
-    public async Task<string> ConvertHeadAsync(
+    /// <summary>
+    /// The file exists from the start, as FFmpeg's output does, and is left
+    /// behind on a failure or a cancellation: deleting it is the session's job
+    /// as far as this suite is concerned.
+    /// </summary>
+    public async Task ConvertToAsync(
         string audioPath,
-        double seconds,
+        string outputPath,
         CancellationToken cancellationToken = default
     )
     {
-        Interlocked.Increment(ref _headCalls);
-        HeadRequests.Enqueue((audioPath, seconds));
+        Interlocked.Increment(ref _growingCalls);
+        GrowingRequests.Enqueue((audioPath, outputPath));
+        WholeToken = cancellationToken;
 
-        if (HeadHold is { } gate)
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        await File.WriteAllTextAsync(outputPath, "not really a wav", CancellationToken.None);
+        Prepared.Enqueue(outputPath);
+
+        if (Hold is { } gate)
         {
             await gate.PassAsync(cancellationToken);
         }
 
-        if (HeadFailure is { } failure)
+        if (Failure is { } failure)
         {
             throw failure;
         }
-
-        Directory.CreateDirectory(directory);
-        var wav = Path.Combine(directory, $"{HeadPrefix}{Guid.NewGuid():N}.wav");
-        await File.WriteAllTextAsync(wav, "not really the head of a wav", CancellationToken.None);
-        Heads.Enqueue(wav);
-        return wav;
     }
 
     public Exception? Failure { get; set; }
@@ -213,7 +209,7 @@ internal sealed class FakePreparer(string directory) : IAudioPreparer, IAudioHea
     ) => throw new NotSupportedException("A Watch Session never crops.");
 }
 
-/// <summary>A preparer that cannot convert a head: the session converts the whole file first.</summary>
+/// <summary>A preparer that cannot write a growing WAV: the session converts the whole file first.</summary>
 internal sealed class WholeFileOnlyPreparer(FakePreparer inner) : IAudioPreparer
 {
     public Task<string> PadStartAsync(
@@ -246,6 +242,29 @@ internal sealed class FakeEngine(Script script, FakeTimeProvider time) : IWhispe
     private readonly ConcurrentDictionary<int, Gate> _holds = new();
     private int _warmUps;
     private int _warm;
+    private double _written;
+    private int _notYet;
+    private int _growingOpens;
+
+    /// <summary>How much of a growing WAV is on disk; a test moves it on.</summary>
+    public double WrittenSeconds
+    {
+        get => Volatile.Read(ref _written);
+        set => Volatile.Write(ref _written, value);
+    }
+
+    /// <summary>How many growing opens answer "not yet" before one succeeds.</summary>
+    public int NotYetOpens
+    {
+        get => Volatile.Read(ref _notYet);
+        set => Volatile.Write(ref _notYet, value);
+    }
+
+    /// <summary>How many times a growing open was asked for, "not yet" included.</summary>
+    public int GrowingOpens => Volatile.Read(ref _growingOpens);
+
+    /// <summary>The length each growing open was planned for.</summary>
+    public ConcurrentQueue<double> GrowingPlanned { get; } = new();
 
     public Script Script => script;
 
@@ -261,17 +280,14 @@ internal sealed class FakeEngine(Script script, FakeTimeProvider time) : IWhispe
 
     public ConcurrentQueue<int> Requested { get; } = new();
 
-    /// <summary>Every window asked for, with whether it was the head's or the whole file's.</summary>
-    public ConcurrentQueue<(bool FromHead, int Index)> RequestedFrom { get; } = new();
+    /// <summary>Every window asked for, with whether it was from the growing WAV or the finished one.</summary>
+    public ConcurrentQueue<(bool WhileConverting, int Index)> RequestedFrom { get; } = new();
 
-    /// <summary>What a head WAV (<see cref="FakePreparer.HeadPrefix"/>) holds; null refuses to open one.</summary>
-    public Script? HeadScript { get; set; }
-
-    public IEnumerable<int> HeardFromHead =>
-        RequestedFrom.Where(r => r.FromHead).Select(r => r.Index);
+    public IEnumerable<int> HeardWhileConverting =>
+        RequestedFrom.Where(r => r.WhileConverting).Select(r => r.Index);
 
     public IEnumerable<int> HeardFromWhole =>
-        RequestedFrom.Where(r => !r.FromHead).Select(r => r.Index);
+        RequestedFrom.Where(r => !r.WhileConverting).Select(r => r.Index);
 
     public ConcurrentQueue<int> Abandoned { get; } = new();
 
@@ -290,14 +306,43 @@ internal sealed class FakeEngine(Script script, FakeTimeProvider time) : IWhispe
             throw failure;
         }
 
-        var fromHead = Path.GetFileName(wavPath)
-            .StartsWith(FakePreparer.HeadPrefix, StringComparison.Ordinal);
-        var heard = fromHead
-            ? HeadScript ?? throw new InvalidOperationException("No head script was set.")
-            : script;
-        var audio = new FakeAnalysisAudio(this, time, heard, fromHead);
+        var audio = new FakeAnalysisAudio(this, time, script);
         Audios.Enqueue(audio);
         return Task.FromResult<IAnalysisAudio>(audio);
+    }
+
+    /// <summary>
+    /// <see cref="IGrowingAudioEngine.OpenGrowingAsync"/>, offered only through
+    /// <see cref="GrowingFakeEngine"/> so the rest of the suite keeps the
+    /// whole-file path. The audio hears what the whole video says, planned for
+    /// <paramref name="plannedSeconds"/>, with <see cref="WrittenSeconds"/> on disk.
+    /// </summary>
+    public Task<IGrowingAnalysisAudio?> OpenGrowingAsync(
+        string wavPath,
+        double plannedSeconds,
+        InferencePriority priority,
+        CancellationToken cancellationToken
+    )
+    {
+        Interlocked.Increment(ref _growingOpens);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Interlocked.Decrement(ref _notYet) >= 0)
+        {
+            return Task.FromResult<IGrowingAnalysisAudio?>(null);
+        }
+
+        Interlocked.Exchange(ref _notYet, 0);
+        WarmWhenOpened.Enqueue(IsWarm);
+        Opened.Enqueue((wavPath, priority));
+        GrowingPlanned.Enqueue(plannedSeconds);
+        if (OpenFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var audio = new FakeAnalysisAudio(this, time, script, plannedSeconds);
+        Audios.Enqueue(audio);
+        return Task.FromResult<IGrowingAnalysisAudio?>(audio);
     }
 
     /// <summary>How many warm-ups were asked for.</summary>
@@ -339,22 +384,53 @@ internal sealed class FakeEngine(Script script, FakeTimeProvider time) : IWhispe
     internal bool TryGetHold(int window, out Gate gate) => _holds.TryGetValue(window, out gate!);
 }
 
+/// <summary>The fake engine, offering the growing open as well.</summary>
+internal sealed class GrowingFakeEngine(FakeEngine inner) : IWhisperEngine, IGrowingAudioEngine
+{
+    public Task<IAnalysisAudio> OpenAsync(
+        string wavPath,
+        InferencePriority priority = InferencePriority.Normal,
+        CancellationToken cancellationToken = default
+    ) => inner.OpenAsync(wavPath, priority, cancellationToken);
+
+    public Task<IGrowingAnalysisAudio?> OpenGrowingAsync(
+        string wavPath,
+        double plannedSeconds,
+        InferencePriority priority = InferencePriority.Normal,
+        CancellationToken cancellationToken = default
+    ) => inner.OpenGrowingAsync(wavPath, plannedSeconds, priority, cancellationToken);
+
+    public Task WarmUpAsync(CancellationToken cancellationToken = default) =>
+        inner.WarmUpAsync(cancellationToken);
+
+    public ValueTask ReleaseAsync() => inner.ReleaseAsync();
+}
+
+/// <summary>
+/// Audio over <paramref name="script"/>: the whole file, or - given
+/// <paramref name="plannedSeconds"/> - a WAV still being written, planned for
+/// that length, which refuses any window not yet both written and fixed, so a
+/// session that asks too early fails its test.
+/// </summary>
 internal sealed class FakeAnalysisAudio(
     FakeEngine engine,
     FakeTimeProvider time,
     Script script,
-    bool fromHead
-) : IAnalysisAudio
+    double? plannedSeconds = null
+) : IGrowingAnalysisAudio
 {
     private int _disposed;
 
     public bool IsDisposed => Volatile.Read(ref _disposed) == 1;
 
-    public bool FromHead => fromHead;
+    public bool IsGrowing => plannedSeconds is not null;
 
-    public double DurationSeconds => script.Duration;
+    public double DurationSeconds => plannedSeconds ?? script.Duration;
 
-    public IReadOnlyList<TranscriptionWindow> Windows => script.Plan;
+    public IReadOnlyList<TranscriptionWindow> Windows { get; } =
+        plannedSeconds is { } planned ? TranscriptionWindows.Plan(planned) : script.Plan;
+
+    public double WrittenSeconds => IsGrowing ? engine.WrittenSeconds : script.Duration;
 
     public async Task<TranscriptionResult> TranscribeWindowAsync(
         int index,
@@ -362,9 +438,19 @@ internal sealed class FakeAnalysisAudio(
     )
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, script.Plan.Count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Windows.Count);
+        if (
+            plannedSeconds is { } planned
+            && index >= TranscriptionWindows.HearableWhileWriting(engine.WrittenSeconds, planned)
+        )
+        {
+            throw new InvalidOperationException(
+                $"Window {index} was asked for with only {engine.WrittenSeconds} s written."
+            );
+        }
+
         engine.Requested.Enqueue(index);
-        engine.RequestedFrom.Enqueue((fromHead, index));
+        engine.RequestedFrom.Enqueue((IsGrowing, index));
 
         try
         {
@@ -511,8 +597,14 @@ internal sealed class Harness : IDisposable
     /// <summary>The video this harness's whole WAVs hold.</summary>
     public Script VideoScript { get; }
 
-    /// <summary>What <see cref="WatchSessionServices.HeadSeconds"/> the sessions get.</summary>
-    public double HeadSeconds { get; set; } = WatchOptions.DefaultHeadSeconds;
+    /// <summary>
+    /// Whether the sessions' engine can open a WAV still being written
+    /// (<see cref="GrowingFakeEngine"/>); off, they wait for the whole file.
+    /// </summary>
+    public bool Growing { get; set; }
+
+    /// <summary>The engine the sessions are given.</summary>
+    public IWhisperEngine SessionEngine => Growing ? new GrowingFakeEngine(Engine) : Engine;
 
     /// <summary>How sessions pad their Hits; null leaves Watch's default.</summary>
     public CutPadding? CutPadding { get; set; }
@@ -548,13 +640,12 @@ internal sealed class Harness : IDisposable
         new(
             Source,
             AudioPreparer ?? Preparer,
-            Engine,
+            SessionEngine,
             store ?? Store,
             BadWords,
             ScratchRoot,
             Time,
             NullLogger.Instance,
-            HeadSeconds,
             CutPadding
         );
 
@@ -564,7 +655,7 @@ internal sealed class Harness : IDisposable
         new(
             Source,
             Preparer,
-            Engine,
+            SessionEngine,
             Store,
             BadWords,
             options ?? Options(),
@@ -587,8 +678,7 @@ internal sealed class Harness : IDisposable
     public bool ScratchIsEmpty =>
         !Directory.Exists(ScratchRoot) || !Directory.EnumerateFileSystemEntries(ScratchRoot).Any();
 
-    public bool EveryPreparedWavIsDeleted =>
-        Preparer.Prepared.Concat(Preparer.Heads).All(p => !File.Exists(p));
+    public bool EveryPreparedWavIsDeleted => Preparer.Prepared.All(p => !File.Exists(p));
 
     public bool EveryAudioIsDisposed => Engine.Audios.All(a => a.IsDisposed);
 

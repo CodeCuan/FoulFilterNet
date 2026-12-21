@@ -406,7 +406,6 @@ halfway starts again.
 | `Watch:CompletedRetention` | `00:30:00` | How long a complete session's snapshot is kept |
 | `Watch:FailedRetention` | `00:01:00` | How long a failure is kept before a heartbeat retries |
 | `Watch:SweepInterval` | `00:00:15` | How often expired sessions are dropped |
-| `Watch:HeadSeconds` | `120` | Seconds converted on their own, ahead of the whole file, so the first windows start sooner (`0` turns it off) |
 | `Watch:FirstAnswerWait` | `00:00:00.500` | How long the heartbeat that starts a session waits for the cache lookup, so a cached video is answered complete straight away |
 | `Watch:DevFileProvider:Enabled` | `false` | **Development only — leave it off** |
 | `Watch:DevFileProvider:Directory` | blank | The folder of fixture files the dev provider serves |
@@ -454,6 +453,14 @@ which the gate waits for as well: the two windows a first view needs take about
 
 So a first view of a real video costs about 4.5 s more than the table above,
 and the analysis still outruns the viewer by a wide margin once playing.
+
+**Starting partway into a long video.** The session hears the analysis audio
+while FFmpeg is still converting it, so a viewer who opens a video at 27:38
+waits for the conversion to get past 27:38, not for all of it. On a 7 h 5 min
+video, after the download, the window under the playhead was heard in 8.7 s
+(it was 70.6 s when the whole file had to be converted first), and 30 s of
+Coverage ahead took 12.9 s instead of 74.1 s. yt-dlp's download of the whole
+audio (29 s for that video) still comes first.
 
 ### Signed-in fetches
 

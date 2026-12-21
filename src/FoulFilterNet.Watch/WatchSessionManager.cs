@@ -84,7 +84,6 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
             options.ScratchDirectory,
             _time,
             (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<WatchSession>(),
-            options.HeadSeconds,
             cutPadding ?? CutPadding.Default
         );
     }

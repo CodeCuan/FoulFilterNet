@@ -355,3 +355,81 @@ public class WhenCountingTheWindowsFixedByAKnownLength
         }
     }
 }
+
+/// <summary>
+/// L01: the windows a Watch Session may hear from an analysis WAV that FFmpeg
+/// is still writing, planned provisionally for the length yt-dlp claimed. A
+/// window may be heard once it is both fully written and fixed.
+/// </summary>
+public class WhenCountingTheWindowsHearableWhileTheWavIsWritten
+{
+    [Theory]
+    [InlineData(0.0, 200.0, 0)]
+    [InlineData(50.0, 200.0, 0)]
+    [InlineData(50.001, 200.0, 1)]
+    [InlineData(120.0, 200.0, 4)]
+    [InlineData(1700.0, 25513.0, 75)]
+    [InlineData(1700.001, 25513.0, 76)]
+    public void CountsTheWindowsTheWrittenLengthFixes(
+        double written,
+        double planned,
+        int expected
+    ) => TranscriptionWindows.HearableWhileWriting(written, planned).ShouldBe(expected);
+
+    [Fact]
+    public void CountsTheWindowHoldingAPlayheadAt2738Once1700SecondsAreWritten() =>
+        TranscriptionWindows
+            .Plan(25513.0)[TranscriptionWindows.HearableWhileWriting(1700.001, 25513.0) - 1]
+            .KeepTo.ShouldBeGreaterThan(1658.0);
+
+    [Fact]
+    public void CountsNoMoreThanThePlannedLengthFixesOnceMoreIsWritten() =>
+        TranscriptionWindows.HearableWhileWriting(300.0, 200.0).ShouldBe(7);
+
+    [Fact]
+    public void NeverCountsAWindowThatIsNotFullyWritten()
+    {
+        for (var written = 0.0; written < 400.0; written += 0.73)
+        {
+            var count = TranscriptionWindows.HearableWhileWriting(written, 400.0);
+            var plan = TranscriptionWindows.Plan(400.0);
+            for (var i = 0; i < count; i++)
+            {
+                plan[i].End.ShouldBeLessThanOrEqualTo(written, $"written {written}, window {i}");
+            }
+        }
+    }
+
+    [Fact]
+    public void CountsOnlyWindowsTheFinishedFilePlansTheSameWhateverItsLength()
+    {
+        for (var written = 0.0; written < 300.0; written += 1.13)
+        {
+            foreach (var planned in new[] { 100.0, 200.0, 300.0 })
+            {
+                var count = TranscriptionWindows.HearableWhileWriting(written, planned);
+                var provisional = TranscriptionWindows.Plan(planned);
+                for (var whole = written; whole < written + 200.0; whole += 3.7)
+                {
+                    TranscriptionWindows
+                        .Plan(whole)
+                        .Take(count)
+                        .ShouldBe(
+                            provisional.Take(count),
+                            $"written {written}, planned {planned}, whole {whole}"
+                        );
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 200.0)]
+    [InlineData(-1.0, 200.0)]
+    [InlineData(100.0, double.PositiveInfinity)]
+    [InlineData(100.0, -1.0)]
+    public void RefusesALengthThatIsNotOne(double written, double planned) =>
+        Should.Throw<ArgumentOutOfRangeException>(() =>
+            TranscriptionWindows.HearableWhileWriting(written, planned)
+        );
+}

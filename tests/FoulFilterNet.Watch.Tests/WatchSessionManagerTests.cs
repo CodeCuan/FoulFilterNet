@@ -812,52 +812,19 @@ public sealed class WhenTheOptionsCouldNotWork : IDisposable
     }
 }
 
-public sealed class WhenTheHeadLengthCouldNotWork : IDisposable
+public sealed class WhenTheManagersSessionsHearTheWavAsItIsWritten : IDisposable
 {
-    private readonly Harness _harness = new();
-
-    public void Dispose() => _harness.Dispose();
-
-    [Theory]
-    [InlineData(-1.0)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public void RefusesIt(double seconds)
-    {
-        var options = _harness.Options();
-        options.HeadSeconds = seconds;
-
-        Should
-            .Throw<ArgumentOutOfRangeException>(() => _harness.Manager(options))
-            .ParamName.ShouldBe(nameof(WatchOptions.HeadSeconds));
-    }
-
-    [Fact]
-    public void TakesZeroAsOff()
-    {
-        var options = _harness.Options();
-        options.HeadSeconds = 0.0;
-
-        Should.NotThrow(() => _harness.Manager(options).Dispose());
-    }
-
-    [Fact]
-    public void DefaultsToTwoMinutes() => new WatchOptions().HeadSeconds.ShouldBe(120.0);
-}
-
-public sealed class WhenTheManagersSessionsHearAHead : IDisposable
-{
-    private readonly Harness _harness = HeadHarness.Create();
+    private readonly Harness _harness = GrowingHarness.Create();
     private readonly WatchSessionManager _manager;
 
-    public WhenTheManagersSessionsHearAHead()
+    public WhenTheManagersSessionsHearTheWavAsItIsWritten()
     {
-        var options = _harness.Options();
-        options.HeadSeconds = 100.0;
-        _harness.Engine.HeadScript = HeadStartVideo.Script.Head(100.0);
-        _manager = _harness.Manager(options);
+        var whole = _harness.Preparer.Hold = new Gate();
+        _manager = _harness.Manager();
 
         _manager.Heartbeat(Harness.Video, 0.0);
+        Waits.Until(() => _manager.Find(Harness.Video)?.WindowsDone == 4);
+        whole.Release();
         Waits.Until(() => _manager.Find(Harness.Video)?.State == WatchState.Complete);
     }
 
@@ -868,10 +835,10 @@ public sealed class WhenTheManagersSessionsHearAHead : IDisposable
     }
 
     [Fact]
-    public void ConvertTheConfiguredLength() =>
-        _harness.Preparer.HeadRequests.Single().Seconds.ShouldBe(100.0);
+    public void HearTheWrittenWindowsBeforeTheFileIsFinished() =>
+        _harness.Engine.HeardWhileConverting.ShouldBe([0, 1, 2, 3]);
 
     [Fact]
     public void FindTheBatchPipelinesHits() =>
-        _manager.Find(Harness.Video)!.Analysis!.Hits.ShouldBe(HeadHarness.BatchHits);
+        _manager.Find(Harness.Video)!.Analysis!.Hits.ShouldBe(GrowingHarness.BatchHits);
 }

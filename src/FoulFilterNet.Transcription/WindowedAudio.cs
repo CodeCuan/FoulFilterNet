@@ -121,7 +121,7 @@ public sealed record PriorityPass
 /// turn.
 /// </para>
 /// </remarks>
-public sealed partial class WindowedAudio : IAnalysisAudio
+public sealed partial class WindowedAudio : IGrowingAnalysisAudio
 {
     /// <summary>
     /// Silence appended to every window before it is heard, in seconds.
@@ -209,6 +209,9 @@ public sealed partial class WindowedAudio : IAnalysisAudio
 
     /// <inheritdoc />
     public IReadOnlyList<TranscriptionWindow> Windows => _wav.Windows;
+
+    /// <inheritdoc />
+    public double WrittenSeconds => _wav.WrittenSeconds;
 
     /// <inheritdoc />
     public async Task<TranscriptionResult> TranscribeWindowAsync(

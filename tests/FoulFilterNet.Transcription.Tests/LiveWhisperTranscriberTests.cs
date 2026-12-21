@@ -268,38 +268,49 @@ public sealed class LiveWindowedEngineTests
     }
 
     [Fact(Skip = OptIn, SkipUnless = nameof(GpuTestsEnabled))]
-    public async Task TheWindowsAHeadFixesHearWhatTheWholeFileDoes()
+    public async Task TheWindowsAGrowingWavFixesHearWhatTheWholeFileDoes()
     {
         using var directory = new TempDirectory();
-        var source = await LiveWhisper.LongFileAsync(directory.Path);
-        var preparer = new FFmpegAudioPreparer(new FFmpegRunner(), directory.Path);
-        var wholeWav = await preparer.PadStartAsync(
-            source,
-            0.0,
-            TestContext.Current.CancellationToken
+        var wholeWav = await LiveWhisper.LongAnalysisWavAsync(directory.Path);
+
+        // What is on disk while FFmpeg has written 80 s of it: those bytes,
+        // under the placeholder sizes FFmpeg fills in only on close.
+        var bytes = await File.ReadAllBytesAsync(wholeWav, TestContext.Current.CancellationToken);
+        var data = bytes.AsSpan().IndexOf("data"u8) + 8;
+        var growingWav = Path.Combine(directory.Path, "growing.wav");
+        var written = bytes[..(data + 80 * 16000 * sizeof(short))];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
+            written.AsSpan(4),
+            uint.MaxValue
         );
-        var headWav = await preparer.ConvertHeadAsync(
-            source,
-            80.0,
-            TestContext.Current.CancellationToken
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
+            written.AsSpan(data - 4),
+            uint.MaxValue
         );
+        await File.WriteAllBytesAsync(growingWav, written, TestContext.Current.CancellationToken);
 
         await using var whole = await LiveWhisper.Engine.OpenAsync(
             wholeWav,
             InferencePriority.High,
             TestContext.Current.CancellationToken
         );
-        await using var head = await LiveWhisper.Engine.OpenAsync(
-            headWav,
-            InferencePriority.High,
-            TestContext.Current.CancellationToken
+        await using var growing = (
+            await LiveWhisper.Engine.OpenGrowingAsync(
+                growingWav,
+                whole.DurationSeconds,
+                InferencePriority.High,
+                TestContext.Current.CancellationToken
+            )
+        )!;
+        var hearable = TranscriptionWindows.HearableWhileWriting(
+            growing.WrittenSeconds,
+            whole.DurationSeconds
         );
-        var fixedCount = TranscriptionWindows.FixedPrefixCount(head.DurationSeconds);
-        fixedCount.ShouldBe(2);
+        hearable.ShouldBe(2);
 
-        for (var i = 0; i < fixedCount; i++)
+        for (var i = 0; i < hearable; i++)
         {
-            var fromHead = await head.TranscribeWindowAsync(
+            var fromGrowing = await growing.TranscribeWindowAsync(
                 i,
                 TestContext.Current.CancellationToken
             );
@@ -307,8 +318,8 @@ public sealed class LiveWindowedEngineTests
                 i,
                 TestContext.Current.CancellationToken
             );
-            fromHead.Words.ShouldBe(fromWhole.Words, $"window {i}");
-            fromHead.Segments.ShouldBe(fromWhole.Segments, $"window {i}");
+            fromGrowing.Words.ShouldBe(fromWhole.Words, $"window {i}");
+            fromGrowing.Segments.ShouldBe(fromWhole.Segments, $"window {i}");
         }
     }
 

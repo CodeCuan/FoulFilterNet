@@ -31,7 +31,7 @@ namespace FoulFilterNet.Transcription;
 /// a singleton in every composition root, which is what makes the lane shared.
 /// </para>
 /// </remarks>
-public sealed partial class WhisperNetEngine : IWhisperEngine, IDisposable
+public sealed partial class WhisperNetEngine : IWhisperEngine, IGrowingAudioEngine, IDisposable
 {
     private readonly TranscriptionOptions _options;
     private readonly WhisperModelSource _models;
@@ -116,42 +116,102 @@ public sealed partial class WhisperNetEngine : IWhisperEngine, IDisposable
         try
         {
             var wav = await AnalysisWav.OpenAsync(wavPath, cancellationToken).ConfigureAwait(false);
-            LogOpened(wav.DurationSeconds, wav.Windows.Count, priority);
-
-            if (CrashTrace.IsEnabled)
-            {
-                CrashTrace.Write(
-                    "engine.open",
-                    $"priority={priority} seconds={wav.DurationSeconds:F3} windows={wav.Windows.Count} open={Volatile.Read(ref _open)} file={Path.GetFileName(wavPath)}"
-                );
-            }
-
-            var words = _priorityWords.Words;
-            return new WindowedAudio(
-                wav,
-                _lane,
-                priority,
-                () => new ProcessorListener(BuildProcessor(factory, prompt: null), BuiltLanguage),
-                CloseAsync,
-                words.IsEmpty
-                    ? null
-                    : new PriorityPass(
-                        words,
-                        () =>
-                            new ProcessorListener(
-                                BuildProcessor(factory, words.Prompt),
-                                BuiltLanguage
-                            ),
-                        _subWindows
-                    ),
-                _logger
-            );
+            return Windowed(wav, factory, priority);
         }
         catch
         {
             await CloseAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The header is looked for before the model is acquired, so the "not
+    /// yet" a caller polls on costs a file open and nothing else.
+    /// </remarks>
+    public async Task<IGrowingAnalysisAudio?> OpenGrowingAsync(
+        string wavPath,
+        double plannedSeconds,
+        InferencePriority priority = InferencePriority.Normal,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(wavPath);
+        if (!Enum.IsDefined(priority))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(priority),
+                priority,
+                "Only Normal and High exist."
+            );
+        }
+
+        var wav = await AnalysisWav
+            .OpenGrowingAsync(wavPath, plannedSeconds, cancellationToken)
+            .ConfigureAwait(false);
+        if (wav is null)
+        {
+            return null;
+        }
+
+        WhisperFactory factory;
+        try
+        {
+            factory = await AcquireAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            wav.Dispose();
+            throw;
+        }
+
+        try
+        {
+            return Windowed(wav, factory, priority);
+        }
+        catch
+        {
+            wav.Dispose();
+            await CloseAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>An opened file as windowed audio over <paramref name="factory"/>, counted open already.</summary>
+    private WindowedAudio Windowed(
+        AnalysisWav wav,
+        WhisperFactory factory,
+        InferencePriority priority
+    )
+    {
+        LogOpened(wav.DurationSeconds, wav.Windows.Count, priority);
+
+        if (CrashTrace.IsEnabled)
+        {
+            CrashTrace.Write(
+                "engine.open",
+                $"priority={priority} seconds={wav.DurationSeconds:F3} written={wav.WrittenSeconds:F3} windows={wav.Windows.Count} open={Volatile.Read(ref _open)} file={Path.GetFileName(wav.Path)}"
+            );
+        }
+
+        var words = _priorityWords.Words;
+        return new WindowedAudio(
+            wav,
+            _lane,
+            priority,
+            () => new ProcessorListener(BuildProcessor(factory, prompt: null), BuiltLanguage),
+            CloseAsync,
+            words.IsEmpty
+                ? null
+                : new PriorityPass(
+                    words,
+                    () =>
+                        new ProcessorListener(BuildProcessor(factory, words.Prompt), BuiltLanguage),
+                    _subWindows
+                ),
+            _logger
+        );
     }
 
     /// <inheritdoc />

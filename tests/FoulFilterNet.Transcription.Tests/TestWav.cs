@@ -75,6 +75,47 @@ internal static class TestWav
     }
 
     /// <summary>
+    /// <see cref="Write"/>, but with the header FFmpeg leaves on disk while it
+    /// is still writing: the RIFF and data sizes are <c>0xFFFFFFFF</c>, filled
+    /// in only when FFmpeg closes the file (seen on FFmpeg 7.1.1).
+    /// </summary>
+    public static void WriteGrowing(
+        string path,
+        long frames,
+        Func<long, int, short> sample,
+        int channels = 1,
+        bool withListChunk = true
+    )
+    {
+        Write(path, frames, sample, channels: channels, withListChunk: withListChunk);
+
+        var bytes = File.ReadAllBytes(path);
+        var data = bytes.AsSpan().IndexOf("data"u8);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), uint.MaxValue);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(data + 4), uint.MaxValue);
+        File.WriteAllBytes(path, bytes);
+    }
+
+    /// <summary>
+    /// The bytes <see cref="Write"/> would put after the header for frames
+    /// <paramref name="from"/> to <paramref name="to"/> of a mono file: what a
+    /// test appends to a growing one.
+    /// </summary>
+    public static byte[] Frames(long from, long to, Func<long, int, short> sample)
+    {
+        var data = new byte[(to - from) * sizeof(short)];
+        for (var frame = from; frame < to; frame++)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(
+                data.AsSpan((int)((frame - from) * sizeof(short))),
+                sample(frame, 0)
+            );
+        }
+
+        return data;
+    }
+
+    /// <summary>
     /// The <c>LIST/INFO/ISFT</c> chunk FFmpeg puts between <c>fmt </c> and
     /// <c>data</c>, so the data chunk does not start at byte 44.
     /// </summary>

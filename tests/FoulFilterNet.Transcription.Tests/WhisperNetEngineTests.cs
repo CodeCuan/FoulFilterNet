@@ -296,3 +296,129 @@ public sealed class WhenTheModelIsWarmedUpWithoutUsableWeights : IDisposable
         );
     }
 }
+
+/// <summary>
+/// L01: opening a WAV FFmpeg is still writing. Until its header is on disk
+/// the engine says "not yet" without touching the model; once it is, the open
+/// is the ordinary one, model load and all.
+/// </summary>
+public sealed class WhenAGrowingWavIsOpenedWithoutAUsableModel : IDisposable
+{
+    private readonly TempDirectory _directory = new();
+    private readonly WhisperNetEngine _sut;
+    private readonly string _growing;
+
+    public WhenAGrowingWavIsOpenedWithoutAUsableModel()
+    {
+        _sut = new WhisperNetEngine(
+            new TranscriptionOptions { Model = "base" },
+            new WhisperModelSource(_directory.Path),
+            NullLogger<WhisperNetEngine>.Instance
+        );
+        _growing = Path.Combine(_directory.Path, "growing.wav");
+        TestWav.WriteGrowing(_growing, 16000, (_, _) => 0);
+    }
+
+    public void Dispose()
+    {
+        _sut.Dispose();
+        _directory.Dispose();
+    }
+
+    [Fact]
+    public void IsAGrowingAudioEngine() => _sut.ShouldBeAssignableTo<IGrowingAudioEngine>();
+
+    [Fact]
+    public async Task SaysNotYetBeforeTheFileExists() =>
+        (
+            await _sut.OpenGrowingAsync(
+                Path.Combine(_directory.Path, "missing.wav"),
+                400.0,
+                InferencePriority.High,
+                TestContext.Current.CancellationToken
+            )
+        ).ShouldBeNull();
+
+    [Fact]
+    public async Task LoadsNoModelToSayNotYet()
+    {
+        await _sut.OpenGrowingAsync(
+            Path.Combine(_directory.Path, "missing.wav"),
+            400.0,
+            InferencePriority.High,
+            TestContext.Current.CancellationToken
+        );
+
+        _sut.IsModelLoaded.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task LoadsTheModelOnceTheHeaderIsThere() =>
+        (
+            await Should.ThrowAsync<FileNotFoundException>(() =>
+                _sut.OpenGrowingAsync(
+                    _growing,
+                    400.0,
+                    InferencePriority.High,
+                    TestContext.Current.CancellationToken
+                )
+            )
+        ).Message.ShouldContain("ggml-base.bin");
+
+    [Fact]
+    public async Task ClosesTheFileWhenTheModelCannotLoad()
+    {
+        await Should.ThrowAsync<FileNotFoundException>(() =>
+            _sut.OpenGrowingAsync(
+                _growing,
+                400.0,
+                InferencePriority.High,
+                TestContext.Current.CancellationToken
+            )
+        );
+
+        // Only a file nobody else holds can be opened unshared.
+        Should.NotThrow(() =>
+            new FileStream(_growing, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose()
+        );
+    }
+
+    [Fact]
+    public async Task StopsWhenAlreadyCancelled() =>
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            _sut.OpenGrowingAsync(
+                _growing,
+                400.0,
+                InferencePriority.High,
+                new CancellationToken(canceled: true)
+            )
+        );
+
+    [Fact]
+    public async Task RefusesAnUnknownPriority() =>
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() =>
+            _sut.OpenGrowingAsync(
+                _growing,
+                400.0,
+                (InferencePriority)7,
+                TestContext.Current.CancellationToken
+            )
+        );
+
+    [Fact]
+    public async Task StillReleasesCleanlyAfterAFailedOpen()
+    {
+        await Should.ThrowAsync<FileNotFoundException>(() =>
+            _sut.OpenGrowingAsync(
+                _growing,
+                400.0,
+                InferencePriority.High,
+                TestContext.Current.CancellationToken
+            )
+        );
+
+        await _sut.ReleaseAsync();
+
+        _sut.IsModelLoaded.ShouldBeFalse();
+    }
+}

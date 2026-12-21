@@ -19,10 +19,6 @@ namespace FoulFilterNet.Watch;
 /// <param name="ScratchDirectory">Under which each session makes, and deletes, its own directory.</param>
 /// <param name="Time">The clock for heartbeats, expiry and throughput.</param>
 /// <param name="Logger">Where sessions log.</param>
-/// <param name="HeadSeconds">
-/// How much audio to convert ahead of the whole file when <paramref name="Audio"/>
-/// can (<see cref="IAudioHeadPreparer"/>); 0 converts the whole file first.
-/// </param>
 /// <param name="Padding">
 /// How Hits are padded - priority words wider, as a job pads them; null is
 /// <see cref="CutPadding.Default"/>.
@@ -36,7 +32,6 @@ public sealed record WatchSessionServices(
     string ScratchDirectory,
     TimeProvider Time,
     ILogger Logger,
-    double HeadSeconds = WatchOptions.DefaultHeadSeconds,
     CutPadding? Padding = null
 );
 
@@ -68,24 +63,28 @@ public sealed record WatchSessionServices(
 /// it is not.
 /// </para>
 /// <para>
-/// <b>Time to first play (W17).</b> On a cache miss the model loads in the
-/// background while the audio is fetched. Once it is fetched, the whole file
-/// starts converting and, alongside, its first
-/// <see cref="WatchSessionServices.HeadSeconds"/> are converted on their own
-/// (<see cref="IAudioHeadPreparer"/>), which takes a fraction of a second. The
-/// windows <see cref="TranscriptionWindows.FixedPrefixCount"/> says the head
-/// fixes are heard from the head, against a provisional plan of yt-dlp's
-/// duration, while the whole file converts; they are the very windows, with the
-/// very samples, the whole file would give. When the whole WAV is ready its
-/// real plan is swapped in (<see cref="WatchProgress.WithPlan"/>, one revision)
-/// and the rest is heard from it. Only while the viewer is inside the head's
-/// windows: a viewer who starts past them waits for the whole file.
+/// <b>Time to first play (W17, L01).</b> On a cache miss the model loads in
+/// the background while the audio is fetched. Once it is fetched, the whole
+/// file starts converting into the session's scratch directory
+/// (<see cref="IGrowingAudioPreparer"/>), and the session reads it as FFmpeg
+/// writes it (<see cref="IGrowingAudioEngine"/>), planned provisionally for
+/// yt-dlp's duration. Every window that is fully written and fixed
+/// (<see cref="TranscriptionWindows.HearableWhileWriting"/>) can be heard,
+/// chosen against the playhead as usual; they are the very windows, with the
+/// very samples, the whole file would give. A viewer who starts at 27:38 of a
+/// seven-hour video waits for the conversion to pass 27:38 - about 4 s - not
+/// for all of it (68 s). When the whole WAV is ready its real plan is swapped
+/// in (<see cref="WatchProgress.WithPlan"/>, one revision) and the rest is
+/// heard from it. Without a duration from yt-dlp, or with a preparer or engine
+/// that cannot do this, the session waits for the whole file first. (This
+/// replaced W17's separate two-minute head conversion: the growing file holds
+/// the head's four windows by the time that conversion would have finished.)
 /// </para>
 /// <para>
-/// <b>Cleanup.</b> Whatever the outcome - complete, failed, cancelled - the
-/// analysis audio is disposed (which closes the WAV), then the WAV and the
-/// session's scratch directory are deleted, all before <see cref="Completion"/>
-/// finishes.
+/// <b>Cleanup.</b> Whatever the outcome - complete, failed, cancelled - a
+/// conversion still running is cancelled and waited for, the analysis audio is
+/// disposed (which closes the WAV), then the WAV and the session's scratch
+/// directory are deleted, all before <see cref="Completion"/> finishes.
 /// </para>
 /// <para>
 /// <b>The Bad Words List is read on every snapshot</b>, not once: a change is
@@ -367,6 +366,16 @@ public sealed partial class WatchSession
 
     private const string CancelledReason = "Cancelled.";
 
+    /// <summary>What the analysis WAV is called in the session's scratch directory.</summary>
+    public const string AnalysisWavName = "analysis.wav";
+
+    /// <summary>
+    /// How often a growing WAV is looked at again while nothing the viewer
+    /// needs is on disk yet. FFmpeg writes about 400 s of analysis audio a
+    /// second from Opus, so this is about one window's step of audio.
+    /// </summary>
+    public static readonly TimeSpan GrowthPollInterval = TimeSpan.FromMilliseconds(50);
+
     private async Task RunAsync(CancellationToken cancellationToken)
     {
         string? scratch = null;
@@ -403,22 +412,45 @@ public sealed partial class WatchSession
 
             MoveTo(WatchState.Preparing);
             var source = audio.AudioPath;
-            converting = Task.Run(
-                () => _services.Audio.PadStartAsync(source, 0.0, conversion.Token),
-                CancellationToken.None
-            );
-
-            if (_services.Audio is IAudioHeadPreparer head && WantsAHead(audio))
+            if (
+                _services.Audio is IGrowingAudioPreparer preparer
+                && _services.Engine is IGrowingAudioEngine engine
+                && audio.DurationSeconds is { } claimed
+                && TranscriptionWindows.FixedPrefixCount(claimed) > 0
+            )
             {
-                await HearTheHeadAsync(
-                        head,
-                        audio,
+                // Named before it exists, so the finally deletes it whatever
+                // becomes of the conversion.
+                var growing = Path.Combine(scratch, AnalysisWavName);
+                wav = growing;
+                converting = Task.Run(
+                    async () =>
+                    {
+                        await preparer
+                            .ConvertToAsync(source, growing, conversion.Token)
+                            .ConfigureAwait(false);
+                        return growing;
+                    },
+                    CancellationToken.None
+                );
+
+                await HearWhileConvertingAsync(
+                        engine,
+                        growing,
+                        claimed,
                         converting,
                         warming,
                         badWords,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
+            }
+            else
+            {
+                converting = Task.Run(
+                    () => _services.Audio.PadStartAsync(source, 0.0, conversion.Token),
+                    CancellationToken.None
+                );
             }
 
             wav = await converting.ConfigureAwait(false);
@@ -431,8 +463,8 @@ public sealed partial class WatchSession
             {
                 lock (_gate)
                 {
-                    // After a head, the real plan replaces the provisional one;
-                    // the windows heard from the head are in it unchanged.
+                    // After hearing the WAV as it grew, the real plan replaces
+                    // the provisional one; the windows heard are in it unchanged.
                     _progress =
                         _progress?.WithPlan(analysis.Windows, analysis.DurationSeconds)
                         ?? WatchProgress.Start(
@@ -490,6 +522,7 @@ public sealed partial class WatchSession
                 await conversion.CancelAsync().ConfigureAwait(false);
                 try
                 {
+                    // The growing path named the WAV already; this is the same path.
                     wav = await converting.ConfigureAwait(false);
                 }
                 catch (Exception)
@@ -578,124 +611,112 @@ public sealed partial class WatchSession
     }
 
     /// <summary>
-    /// Whether to convert and hear a head first: when there is a head to
-    /// speak of and yt-dlp does not say the video is no longer than it (then
-    /// the whole file converts as fast as the head would).
+    /// Hear the analysis WAV while <paramref name="converting"/> is still
+    /// writing it: each time round, the windows that are fully written and
+    /// fixed are the ones the scheduler may choose from, and when none of them
+    /// is wanted the file is looked at again shortly. Stops as soon as the
+    /// conversion has ended, however it ended. Leaves <see cref="_progress"/>
+    /// on a provisional plan of <paramref name="claimed"/> seconds whose heard
+    /// windows are exactly the real plan's, or null when nothing was heard.
     /// </summary>
-    private bool WantsAHead(WebAudio audio) =>
-        _services.HeadSeconds > 0.0
-        && (audio.DurationSeconds is not { } claimed || claimed > _services.HeadSeconds);
-
-    /// <summary>
-    /// Convert the head and hear the windows it fixes from it, while
-    /// <paramref name="converting"/> makes the whole WAV; stop as soon as that
-    /// is ready. Leaves <see cref="_progress"/> on a provisional plan whose
-    /// fixed windows are exactly the real plan's, or null when nothing was
-    /// heard. A head that cannot be converted is logged and skipped: the whole
-    /// file is still coming.
-    /// </summary>
-    private async Task HearTheHeadAsync(
-        IAudioHeadPreparer preparer,
-        WebAudio audio,
-        Task<string> converting,
+    private async Task HearWhileConvertingAsync(
+        IGrowingAudioEngine engine,
+        string wav,
+        double claimed,
+        Task converting,
         Task warming,
         BadWordsList badWords,
         CancellationToken cancellationToken
     )
     {
-        string head;
-        try
-        {
-            head = await preparer
-                .ConvertHeadAsync(audio.AudioPath, _services.HeadSeconds, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            LogHeadFailed(exception, Video.Key);
-            return;
-        }
+        await warming.ConfigureAwait(false);
 
-        try
+        IGrowingAnalysisAudio? analysis;
+        while (
+            (
+                analysis = await engine
+                    .OpenGrowingAsync(wav, claimed, InferencePriority.High, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+                is null
+        )
         {
-            if (converting.IsCompleted)
+            if (!await WaitForMoreAsync(converting, cancellationToken).ConfigureAwait(false))
             {
                 return;
             }
+        }
 
-            await warming.ConfigureAwait(false);
-            CrashTrace.Write(
-                "session.head.open",
-                $"{Video.Key} seconds={_services.HeadSeconds:F0}"
-            );
-            var analysis = await _services
-                .Engine.OpenAsync(head, InferencePriority.High, cancellationToken)
-                .ConfigureAwait(false);
-            await using (analysis.ConfigureAwait(false))
+        CrashTrace.Write("session.growing.open", $"{Video.Key} claimed={claimed:F0}");
+        await using (analysis.ConfigureAwait(false))
+        {
+            var plan = analysis.Windows;
+            while (!converting.IsCompleted)
             {
-                // The whole file is at least as long as its head, which is
-                // all that is known of its length yet; yt-dlp's figure plans
-                // the rest provisionally.
-                var known = analysis.DurationSeconds;
-                var provisional = Math.Max(known, audio.DurationSeconds ?? 0.0);
-                var plan = TranscriptionWindows.Plan(provisional);
-                var usable = FixedWindows(analysis.Windows, plan, known);
+                cancellationToken.ThrowIfCancellationRequested();
 
+                var usable = TranscriptionWindows.HearableWhileWriting(
+                    analysis.WrittenSeconds,
+                    claimed
+                );
+                int? next = null;
+                var started = false;
+                double playhead;
                 lock (_gate)
                 {
-                    if (usable == 0 || _playheadSeconds >= plan[usable - 1].KeepTo)
+                    playhead = _playheadSeconds;
+                    if (
+                        _progress is null
+                        && usable > 0
+                        && _playheadSeconds < plan[usable - 1].KeepTo
+                    )
                     {
-                        // Nothing the viewer needs yet is in the head.
-                        return;
+                        // The first window the viewer needs is on disk.
+                        _progress = WatchProgress.Start(plan, claimed, badWords, _services.Padding);
+                        _durationSeconds = claimed;
+                        _state = WatchState.Transcribing;
+                        started = true;
                     }
 
-                    _progress = WatchProgress.Start(plan, provisional, badWords, _services.Padding);
-                    _durationSeconds = provisional;
-                    _state = WatchState.Transcribing;
+                    if (_progress is not null)
+                    {
+                        next = NextWindow(_progress, usable, _playheadSeconds);
+                    }
                 }
 
-                LogHearingHead(Video.Key, usable, known);
-                await TranscribeAsync(
-                        analysis,
-                        usable,
-                        () => !converting.IsCompleted,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
+                if (started)
+                {
+                    LogHearingWhileConverting(Video.Key, playhead, analysis.WrittenSeconds);
+                }
+
+                if (next is { } index)
+                {
+                    await HearAsync(analysis, index, cancellationToken).ConfigureAwait(false);
+                }
+                else if (
+                    !await WaitForMoreAsync(converting, cancellationToken).ConfigureAwait(false)
+                )
+                {
+                    return;
+                }
             }
-        }
-        finally
-        {
-            CrashTrace.Write("session.head.done", Video.Key);
-            TryDeleteFile(head);
         }
     }
 
     /// <summary>
-    /// How many of the first windows the head fixes: those
-    /// <see cref="TranscriptionWindows.FixedPrefixCount"/> allows for its
-    /// length, and - checked rather than assumed - that the head reads from
-    /// the same stretch of audio as <paramref name="plan"/> puts them.
+    /// Wait a moment for more of the WAV to be written; false once the
+    /// conversion has ended. Real time, not the session's clock: what is
+    /// awaited is FFmpeg, and tests fake the clock to measure throughput.
     /// </summary>
-    private static int FixedWindows(
-        IReadOnlyList<TranscriptionWindow> head,
-        IReadOnlyList<TranscriptionWindow> plan,
-        double known
+    private static async Task<bool> WaitForMoreAsync(
+        Task converting,
+        CancellationToken cancellationToken
     )
     {
-        var count = Math.Min(
-            TranscriptionWindows.FixedPrefixCount(known),
-            Math.Min(head.Count, plan.Count)
-        );
-        for (var i = 0; i < count; i++)
-        {
-            if (head[i].Start != plan[i].Start || head[i].End != plan[i].End)
-            {
-                return i;
-            }
-        }
-
-        return count;
+        await Task.WhenAny(converting, Task.Delay(GrowthPollInterval, cancellationToken))
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return !converting.IsCompleted;
     }
 
     /// <summary>
@@ -715,12 +736,10 @@ public sealed partial class WatchSession
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            WatchProgress progress;
             int? next;
             lock (_gate)
             {
-                progress = _progress!;
-                next = NextWindow(progress, usable, _playheadSeconds);
+                next = NextWindow(_progress!, usable, _playheadSeconds);
             }
 
             if (next is not { } index)
@@ -728,30 +747,39 @@ public sealed partial class WatchSession
                 return;
             }
 
-            var started = _services.Time.GetTimestamp();
-            var heard = await analysis
-                .TranscribeWindowAsync(index, cancellationToken)
-                .ConfigureAwait(false);
-            var elapsed = _services.Time.GetElapsedTime(started);
+            await HearAsync(analysis, index, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
-            lock (_gate)
-            {
-                // Swapped under the lock so a Bad Words List change applied by
-                // a snapshot in the meantime is kept.
-                _progress = _progress!.With(index, heard);
-                RecordThroughput(
-                    ShareSeconds(progress.Plan[index], progress.DurationSeconds),
-                    elapsed
-                );
-            }
+    /// <summary>Hear window <paramref name="index"/> and add it to the progress.</summary>
+    private async Task HearAsync(
+        IAnalysisAudio analysis,
+        int index,
+        CancellationToken cancellationToken
+    )
+    {
+        var started = _services.Time.GetTimestamp();
+        var heard = await analysis
+            .TranscribeWindowAsync(index, cancellationToken)
+            .ConfigureAwait(false);
+        var elapsed = _services.Time.GetElapsedTime(started);
+
+        lock (_gate)
+        {
+            // Swapped under the lock so a Bad Words List change applied by a
+            // snapshot in the meantime is kept.
+            var progress = _progress!;
+            _progress = progress.With(index, heard);
+            RecordThroughput(ShareSeconds(progress.Plan[index], progress.DurationSeconds), elapsed);
         }
     }
 
     /// <summary>
     /// The window to hear next. With only the first <paramref name="usable"/>
-    /// windows available (a head), none once the viewer is past them - the
-    /// whole file is what they are waiting for - and otherwise the scheduler's
-    /// choice with the rest counted as not to be asked for.
+    /// windows available (the WAV is still being written), none once the
+    /// viewer is past them - more of the file is what they are waiting for -
+    /// and otherwise the scheduler's choice with the rest counted as not to be
+    /// asked for.
     /// </summary>
     private static int? NextWindow(WatchProgress progress, int usable, double playheadSeconds)
     {
@@ -761,7 +789,7 @@ public sealed partial class WatchSession
             return WindowScheduler.Next(plan, progress.FinishedWindows, playheadSeconds);
         }
 
-        if (playheadSeconds >= plan[usable - 1].KeepTo)
+        if (usable == 0 || playheadSeconds >= plan[usable - 1].KeepTo)
         {
             return null;
         }
@@ -931,15 +959,9 @@ public sealed partial class WatchSession
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        Message = "Watch Session {Key}: hearing the first {Windows} window(s) from the {Seconds} s head while the whole file converts"
+        Message = "Watch Session {Key}: hearing from the playhead at {Playhead} s with {Written} s of the analysis audio written; the rest is still converting"
     )]
-    private partial void LogHearingHead(string key, int windows, double seconds);
-
-    [LoggerMessage(
-        Level = LogLevel.Warning,
-        Message = "Watch Session {Key}: the head of the audio could not be converted; waiting for the whole file"
-    )]
-    private partial void LogHeadFailed(Exception exception, string key);
+    private partial void LogHearingWhileConverting(string key, double playhead, double written);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Watch Session {Key}: cancelled")]
     private partial void LogCancelled(string key);
