@@ -83,6 +83,12 @@ public static class WatchServiceCollectionExtensions
             ? new TranscriptStore(options.TranscriptDirectory)
             : stores(options.TranscriptDirectory);
 
+        var loggers = provider.GetService<ILoggerFactory>();
+        var time = provider.GetRequiredService<TimeProvider>();
+
+        // Beside the transcripts, as a file job saves its windows (W22).
+        var windows = new WindowStore(options.TranscriptDirectory);
+
         return new WatchSessionManager(
             provider.GetRequiredService<IWebAudioSource>(),
             provider.GetRequiredService<IAudioPreparer>(),
@@ -90,12 +96,18 @@ public static class WatchServiceCollectionExtensions
             transcripts,
             provider.GetRequiredService<IBadWordsSource>(),
             options,
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetService<ILoggerFactory>(),
+            time,
+            loggers,
             // The host's CutPadding (priority words wider), so Watch pads as Jobs do.
             provider.GetService<CutPadding>(),
-            // Beside the transcripts, as a file job saves its windows (W22).
-            new WindowStore(options.TranscriptDirectory)
+            windows,
+            // Pruned with the windows, which is why it is given the store (W23).
+            new WatchAudioCache(
+                options.AudioCacheDirectory,
+                time,
+                windows,
+                loggers?.CreateLogger<WatchAudioCache>()
+            )
         );
     }
 }

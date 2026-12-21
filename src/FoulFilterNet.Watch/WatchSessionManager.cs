@@ -53,7 +53,9 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// A manager whose sessions use these adapters and options, saving the
-    /// windows they hear in <paramref name="windows"/> when given (W22).
+    /// windows they hear in <paramref name="windows"/> when given (W22), and
+    /// keeping each video's download in <paramref name="audioCache"/> until it
+    /// is finished (W23).
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">An option's time span is not positive.</exception>
     /// <exception cref="ArgumentException">An option's path is blank.</exception>
@@ -67,7 +69,8 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
         TimeProvider? time = null,
         ILoggerFactory? loggerFactory = null,
         CutPadding? cutPadding = null,
-        WindowStore? windows = null
+        WindowStore? windows = null,
+        WatchAudioCache? audioCache = null
     )
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -90,7 +93,8 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
             _time,
             (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<WatchSession>(),
             cutPadding ?? CutPadding.Default,
-            windows
+            windows,
+            audioCache
         );
     }
 
@@ -306,6 +310,14 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
 
         return dropped.Count;
     }
+
+    /// <summary>
+    /// Delete the kept downloads, and saved windows, of every video no session
+    /// has used for <see cref="WatchOptions.AudioRetention"/> (W23). Returns
+    /// how many videos were pruned; none without a cache. A video whose
+    /// session is running is never touched: the session holds it.
+    /// </summary>
+    public int SweepIdleAudio() => _services.AudioCache?.SweepIdle(_options.AudioRetention) ?? 0;
 
     /// <summary>Cancel every session without waiting for them to clean up.</summary>
     public void Dispose() => _ = TakeAllAndCancel();

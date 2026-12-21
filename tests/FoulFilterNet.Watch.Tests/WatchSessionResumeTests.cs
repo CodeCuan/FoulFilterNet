@@ -76,7 +76,7 @@ public sealed class WhenAVideoIsDroppedPartWayAndWatchedAgain : IDisposable
     [Fact]
     public void SavesTheTranscript() => _harness.Store.Saves.Count.ShouldBe(1);
 
-    /// <remarks>The audio is not kept between sessions; only what was heard is.</remarks>
+    /// <remarks>Without an audio cache (W23) only what was heard is kept between sessions.</remarks>
     [Fact]
     public void FetchesTheAudioAgain() => _harness.Source.Calls.ShouldBe(2);
 

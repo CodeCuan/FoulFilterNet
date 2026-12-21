@@ -658,6 +658,21 @@ internal sealed class Harness : IDisposable
             ? [.. Directory.EnumerateFiles(WindowsRoot, "*.json", SearchOption.AllDirectories)]
             : [];
 
+    /// <summary>
+    /// Whether sessions keep each video's download in <see cref="AudioRoot"/>
+    /// until it is finished (W23); off, they fetch into scratch as before.
+    /// </summary>
+    public bool CachesAudio { get; set; }
+
+    /// <summary>Where kept downloads live.</summary>
+    public string AudioRoot => Path.Combine(Root, "watch-audio");
+
+    private WatchAudioCache? _audioCache;
+
+    /// <summary>One cache for every session, so their holds see each other.</summary>
+    public WatchAudioCache? AudioCache =>
+        CachesAudio ? _audioCache ??= new WatchAudioCache(AudioRoot, Time, Windows) : null;
+
     /// <summary>How sessions pad their Hits; null leaves Watch's default.</summary>
     public CutPadding? CutPadding { get; set; }
 
@@ -686,6 +701,7 @@ internal sealed class Harness : IDisposable
             ScratchDirectory = ScratchRoot,
             TranscriptDirectory = TranscriptRoot,
             BadWordsPath = Path.Combine(Root, "bad_words.txt"),
+            AudioCacheDirectory = AudioRoot,
         };
 
     public WatchSessionServices Services(ITranscriptStore? store = null) =>
@@ -699,7 +715,8 @@ internal sealed class Harness : IDisposable
             Time,
             NullLogger.Instance,
             CutPadding,
-            Windows
+            Windows,
+            AudioCache
         );
 
     public WatchSession Session(ITranscriptStore? store = null) => new(Video, Services(store));
@@ -714,7 +731,8 @@ internal sealed class Harness : IDisposable
             options ?? Options(),
             Time,
             cutPadding: CutPadding,
-            windows: Windows
+            windows: Windows,
+            audioCache: AudioCache
         );
 
     /// <summary>Start <paramref name="session"/> and wait for it to end.</summary>

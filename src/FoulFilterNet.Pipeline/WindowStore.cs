@@ -159,6 +159,55 @@ public sealed class WindowStore
         catch (UnauthorizedAccessException) { }
     }
 
+    /// <summary>
+    /// The digest of every file with saved windows whose digest starts with
+    /// <paramref name="prefix"/>, each once (W23: Watch Sessions' are
+    /// <c>watch…</c>, so their sweep can find them without touching a file
+    /// job's). Nothing when the folder cannot be read.
+    /// </summary>
+    public IReadOnlyList<string> DigestsStartingWith(string prefix)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+
+        return
+        [
+            .. Folders(_root, prefix)
+                .Select(path => Path.GetFileName(path))
+                .Where(name => name.Contains('_', StringComparison.Ordinal))
+                .Select(name => name[..name.IndexOf('_', StringComparison.Ordinal)])
+                .Where(digest => digest.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase),
+        ];
+    }
+
+    /// <summary>
+    /// When a window of the file with <paramref name="digest"/> was last saved,
+    /// any pass or key: the newest file's write time, or the folder's when it
+    /// is empty. Null when nothing is saved for it.
+    /// </summary>
+    public DateTimeOffset? LastSaved(string digest)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(digest);
+
+        DateTimeOffset? latest = null;
+        foreach (var folder in Folders(_root, digest + "_"))
+        {
+            try
+            {
+                var times = Directory
+                    .EnumerateFiles(folder)
+                    .Select(File.GetLastWriteTimeUtc)
+                    .DefaultIfEmpty(Directory.GetLastWriteTimeUtc(folder));
+                var newest = new DateTimeOffset(times.Max(), TimeSpan.Zero);
+                latest = latest is { } known && known > newest ? known : newest;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        return latest;
+    }
+
     /// <summary>The offset in whole milliseconds: the passes are 0 and 4,000.</summary>
     private static string OffsetTag(double offsetSeconds) =>
         string.Create(CultureInfo.InvariantCulture, $"o{(long)Math.Round(offsetSeconds * 1000.0)}");

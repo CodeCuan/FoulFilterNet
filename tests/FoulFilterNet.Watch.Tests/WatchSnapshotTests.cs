@@ -188,6 +188,20 @@ public class WhenWatchOptionsAreLeftAtTheirDefaults
         );
 
     [Fact]
+    public void KeepsDownloadsUnderTheDataDirectory() =>
+        _options.AudioCacheDirectory.ShouldBe(
+            Path.Combine(FoulFilterNet.Pipeline.DataLocations.DataDirectory(null), "watch-audio")
+        );
+
+    /// <summary>"A few weeks": the user's words for how long an unfinished video is worth keeping.</summary>
+    [Fact]
+    public void KeepsAnUnusedDownloadForThreeWeeks() =>
+        _options.AudioRetention.ShouldBe(TimeSpan.FromDays(21));
+
+    [Fact]
+    public void SweepsTheDiskDaily() => _options.AudioSweepInterval.ShouldBe(TimeSpan.FromDays(1));
+
+    [Fact]
     public void AreValid() => Should.NotThrow(_options.Validate);
 }
 
@@ -200,6 +214,8 @@ public class WhenWatchOptionsCouldNotWork
     [InlineData(nameof(WatchOptions.FailedRetention), 0)]
     [InlineData(nameof(WatchOptions.SweepInterval), 0)]
     [InlineData(nameof(WatchOptions.SweepInterval), -5)]
+    [InlineData(nameof(WatchOptions.AudioRetention), 0)]
+    [InlineData(nameof(WatchOptions.AudioSweepInterval), 0)]
     public void RefusesASpanThatIsNotPositive(string property, int seconds)
     {
         var options = new WatchOptions();
@@ -214,6 +230,7 @@ public class WhenWatchOptionsCouldNotWork
     [InlineData(nameof(WatchOptions.ScratchDirectory))]
     [InlineData(nameof(WatchOptions.TranscriptDirectory))]
     [InlineData(nameof(WatchOptions.BadWordsPath))]
+    [InlineData(nameof(WatchOptions.AudioCacheDirectory))]
     public void RefusesABlankPath(string property)
     {
         var options = new WatchOptions();

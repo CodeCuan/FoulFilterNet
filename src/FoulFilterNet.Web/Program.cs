@@ -169,7 +169,9 @@ builder.Services.AddHostedService(provider =>
 // Watch section sets only the timings; the paths always follow Storage, so
 // there is one place to move the data rather than two that can disagree. A
 // session's scratch lives under scratch/, which StorageHousekeeping empties at
-// startup, so a crashed session's download goes with the jobs' leftovers.
+// startup, so a crashed session's analysis WAV goes with the jobs' leftovers.
+// The download itself is kept for resuming (W23) in watch-audio/ under the
+// data root, which survives a restart - the very moment it is wanted.
 builder.Services.AddWatch(builder.Configuration);
 builder
     .Services.AddOptions<WatchOptions>()
@@ -177,6 +179,7 @@ builder
         (watch, storage) =>
         {
             watch.ScratchDirectory = Path.Combine(storage.Value.ScratchDirectory, "watch");
+            watch.AudioCacheDirectory = Path.Combine(storage.Value.DataDirectory, "watch-audio");
             watch.TranscriptDirectory = storage.Value.ResolvedTranscriptDirectory;
             watch.BadWordsPath = storage.Value.BadWordsPath;
         }

@@ -33,6 +33,8 @@ internal static class WatchHost
                     ["Watch:ScratchDirectory"] = harness.ScratchRoot,
                     ["Watch:TranscriptDirectory"] = Path.Combine(harness.Root, "transcripts"),
                     ["Watch:BadWordsPath"] = Path.Combine(harness.Root, "bad_words.txt"),
+                    ["Watch:AudioCacheDirectory"] = harness.AudioRoot,
+                    ["Watch:AudioRetention"] = "10.00:00:00",
                 }
             )
             .Build();
@@ -84,6 +86,27 @@ public sealed class WhenWatchIsAddedFromConfiguration : IDisposable
     [Fact]
     public void UsesTheSystemClock() =>
         _provider.GetRequiredService<TimeProvider>().ShouldBeSameAs(TimeProvider.System);
+
+    [Fact]
+    public void BindsTheAudioCacheDirectory() =>
+        _manager.Options.AudioCacheDirectory.ShouldBe(_harness.AudioRoot);
+
+    [Fact]
+    public void BindsTheAudioRetention() =>
+        _manager.Options.AudioRetention.ShouldBe(TimeSpan.FromDays(10));
+
+    /// <summary>W23: always on through AddWatch, in the configured directory.</summary>
+    [Fact]
+    public void KeepsTheDownloadOfAnUnfinishedVideo()
+    {
+        File.WriteAllText(Path.Combine(_harness.Root, "bad_words.txt"), "damn");
+        var held = _harness.Engine.Hold(1);
+        _manager.Heartbeat(Harness.Video, 0.0);
+        held.WaitUntilEntered();
+
+        File.Exists(AudioCacheFiles.AudioFile(_harness, Harness.Video)).ShouldBeTrue();
+        held.Release();
+    }
 }
 
 public sealed class WhenWatchIsAddedTwice : IDisposable
@@ -135,6 +158,7 @@ public sealed class WhenWatchIsAddedWithTheHostsOwnPieces : IDisposable
         {
             options.ScratchDirectory = _harness.ScratchRoot;
             options.TranscriptDirectory = Path.Combine(_harness.Root, "cache");
+            options.AudioCacheDirectory = _harness.AudioRoot;
             options.FailedRetention = TimeSpan.FromSeconds(10);
         });
         _provider = services.BuildServiceProvider();
@@ -328,4 +352,86 @@ public sealed class WhenTheSweeperIsStopped : IDisposable
 
     [Fact]
     public void EndsItsLoop() => _sweeper.ExecuteTask!.IsCompleted.ShouldBeTrue();
+}
+
+/// <summary>W23: the disk is swept for idle downloads as soon as the service starts.</summary>
+public sealed class WhenTheSweeperStartsWithAnIdleDownload : IDisposable
+{
+    private readonly Harness _harness = new() { CachesAudio = true };
+    private readonly WatchSessionManager _manager;
+    private readonly WatchSessionSweeper _sweeper;
+
+    public WhenTheSweeperStartsWithAnIdleDownload()
+    {
+        AudioCacheFiles.Fetch(_harness);
+        _harness.Time.Advance(TimeSpan.FromDays(22));
+        var options = _harness.Options();
+        _manager = _harness.Manager(options);
+        _sweeper = new WatchSessionSweeper(
+            _manager,
+            Options.Create(options),
+            _harness.Time,
+            NullLogger<WatchSessionSweeper>.Instance
+        );
+        _sweeper.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    public void Dispose()
+    {
+        _sweeper.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+        _sweeper.Dispose();
+        _manager.Dispose();
+        _harness.Dispose();
+    }
+
+    [Fact]
+    public void DeletesItWithoutWaitingForATick() =>
+        Waits.Until(() => AudioCacheFiles.Folders(_harness).Count == 0).ShouldBeTrue();
+}
+
+/// <summary>And again every <see cref="WatchOptions.AudioSweepInterval"/> after that.</summary>
+public sealed class WhenADownloadGoesIdleWhileTheServiceRuns : IDisposable
+{
+    private readonly Harness _harness = new() { CachesAudio = true };
+    private readonly WatchSessionManager _manager;
+    private readonly WatchSessionSweeper _sweeper;
+
+    public WhenADownloadGoesIdleWhileTheServiceRuns()
+    {
+        // Already idle, so its going says the startup sweep has run.
+        AudioCacheFiles.Fetch(_harness, Harness.OtherVideo);
+        _harness.Time.Advance(TimeSpan.FromHours(2));
+
+        var options = _harness.Options();
+        options.AudioRetention = TimeSpan.FromHours(1);
+        options.AudioSweepInterval = TimeSpan.FromHours(2);
+        _manager = _harness.Manager(options);
+        _sweeper = new WatchSessionSweeper(
+            _manager,
+            Options.Create(options),
+            _harness.Time,
+            NullLogger<WatchSessionSweeper>.Instance
+        );
+        _sweeper.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+        Waits.Until(() => AudioCacheFiles.Folders(_harness).Count == 0);
+
+        AudioCacheFiles.Fetch(_harness);
+        Waits.Until(() =>
+        {
+            _harness.Time.Advance(TimeSpan.FromMinutes(10));
+            return AudioCacheFiles.Folders(_harness).Count == 0;
+        });
+    }
+
+    public void Dispose()
+    {
+        _sweeper.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+        _sweeper.Dispose();
+        _manager.Dispose();
+        _harness.Dispose();
+    }
+
+    [Fact]
+    public void DeletesItAtALaterSweep() =>
+        _harness.AudioCache!.TryOpen(Harness.Video).ShouldBeNull();
 }

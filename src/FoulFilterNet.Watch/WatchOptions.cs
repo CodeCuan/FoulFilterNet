@@ -5,7 +5,7 @@ namespace FoulFilterNet.Watch;
 /// <summary>
 /// How long Watch Sessions live and where they work. Bound from the <c>Watch</c>
 /// section of configuration by <see cref="WatchServiceCollectionExtensions.AddWatch(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration)"/>;
-/// the host is expected to point the three paths at its own storage (W10:
+/// the host is expected to point the four paths at its own storage (W10:
 /// <c>StorageOptions</c>), and the defaults are the ones it would pick.
 /// </summary>
 public sealed class WatchOptions
@@ -52,11 +52,39 @@ public sealed class WatchOptions
     public TimeSpan SweepInterval { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// Where each session gets its own working directory for the download.
-    /// Deleted when the session ends, whatever the outcome.
+    /// Where each session gets its own working directory for the analysis WAV
+    /// (and for the download too when sessions keep no audio, W23). Deleted
+    /// when the session ends, whatever the outcome.
     /// </summary>
     public string ScratchDirectory { get; set; } =
         Path.Combine(DataLocations.DataDirectory(null), "scratch", "watch");
+
+    /// <summary>
+    /// Where each unfinished video's download is kept between sessions (W23),
+    /// so a session dropped after <see cref="IdleTimeout"/>, or lost to a
+    /// restart, resumes without running yt-dlp again. Not under
+    /// <see cref="ScratchDirectory"/>: the Web host empties scratch at startup,
+    /// which is exactly when a download is wanted. A video's entry is deleted
+    /// once its Transcript is saved, or after <see cref="AudioRetention"/>
+    /// unused.
+    /// </summary>
+    public string AudioCacheDirectory { get; set; } =
+        Path.Combine(DataLocations.DataDirectory(null), "watch-audio");
+
+    /// <summary>
+    /// A kept download no session has used for this long is deleted, and the
+    /// windows W22 saved for the video with it, so a video abandoned part way
+    /// leaves nothing behind. "A few weeks" was the ask; three is the default.
+    /// </summary>
+    public TimeSpan AudioRetention { get; set; } = TimeSpan.FromDays(21);
+
+    /// <summary>
+    /// How often the sweeper looks on disk for downloads past
+    /// <see cref="AudioRetention"/>: once at startup, then this often. Daily,
+    /// not every <see cref="SweepInterval"/>: nothing goes stale faster than
+    /// the retention, and listing the folder every 15 s would be waste.
+    /// </summary>
+    public TimeSpan AudioSweepInterval { get; set; } = TimeSpan.FromDays(1);
 
     /// <summary>The Transcript cache, shared with Jobs; a complete session saves under the video's key.</summary>
     public string TranscriptDirectory { get; set; } = DataLocations.TranscriptDirectory(null, null);
@@ -74,8 +102,11 @@ public sealed class WatchOptions
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(FailedRetention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(SweepInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(FirstAnswerWait, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(AudioRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(AudioSweepInterval, TimeSpan.Zero);
         ArgumentException.ThrowIfNullOrWhiteSpace(ScratchDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(TranscriptDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(BadWordsPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(AudioCacheDirectory);
     }
 }

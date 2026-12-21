@@ -166,9 +166,20 @@ the original's
 is a template. One word or phrase per line, `#` starts a comment, matching is case-
 and punctuation-insensitive, and phrases of up to three words are supported.
 
-The data directory also holds `uploads/`, `outputs/`, `scratch/` and the
-transcript cache `transcripts/`. On startup Web empties `uploads/` and
-`scratch/`; outputs and transcripts are kept.
+The data directory also holds `uploads/`, `outputs/`, `scratch/`,
+`watch-audio/` and the transcript cache `transcripts/`. On startup Web empties
+`uploads/` and `scratch/`; outputs, transcripts and `watch-audio/` are kept.
+
+A web video watched part way keeps two things until it is finished, so coming
+back to it — after the tab was closed, the session timed out, or the server
+restarted or was updated — picks up where it was without downloading it again:
+the windows already heard (in `transcripts/windows/`, a few hundred KB for a
+feature-length video) and yt-dlp's download (in `watch-audio/<digest>/`, the
+audio as YouTube serves it, roughly 50 MB an hour for Opus — not the analysis
+WAV, which is rebuilt each time). Both are deleted as soon as the video's
+transcript is saved. A video nobody comes back to for `Watch:AudioRetention`
+(three weeks by default) has both deleted by a sweep that runs at startup and
+daily after that.
 
 A job saves each 28 s window it hears in `transcripts/windows/` as it goes, so
 a long file whose job is cancelled, crashes or loses the machine picks up at
@@ -225,7 +236,7 @@ commit a `.env`):
 | Variable | Default | Mounted at | Holds |
 |---|---|---|---|
 | `FOULFILTER_MODELS` | `F:/SourceCode/FoulFilterNet/models` | `/models`, read-only | the `ggml-*.bin` weights |
-| `FOULFILTER_DATA` | `%LOCALAPPDATA%/FoulFilterNet` | `/data` | `bad_words.txt`, `priority_words.txt`, `transcripts/`, `uploads/`, `outputs/`, `scratch/` |
+| `FOULFILTER_DATA` | `%LOCALAPPDATA%/FoulFilterNet` | `/data` | `bad_words.txt`, `priority_words.txt`, `transcripts/`, `uploads/`, `outputs/`, `scratch/`, `watch-audio/` |
 | `FOULFILTER_MODEL` | `large-v3-turbo` | | `Transcription__Model` |
 | `FOULFILTER_DEVICE` | `Cuda` | | `Transcription__Device`; `Cuda` so a container without the GPU fails rather than run five times slower |
 | `FOULFILTER_PORT` | `8000` | | the host port on 127.0.0.1 |
@@ -428,13 +439,16 @@ halfway starts again.
 | `Watch:FailedRetention` | `00:01:00` | How long a failure is kept before a heartbeat retries |
 | `Watch:SweepInterval` | `00:00:15` | How often expired sessions are dropped |
 | `Watch:FirstAnswerWait` | `00:00:00.500` | How long the heartbeat that starts a session waits for the cache lookup, so a cached video is answered complete straight away |
+| `Watch:AudioRetention` | `21.00:00:00` | An unfinished video's kept download and saved windows are deleted once no session has used them for this long |
+| `Watch:AudioSweepInterval` | `1.00:00:00` | How often, after the one at startup, the disk is swept for downloads past `Watch:AudioRetention` |
 | `Watch:DevFileProvider:Enabled` | `false` | **Development only — leave it off** |
 | `Watch:DevFileProvider:Directory` | blank | The folder of fixture files the dev provider serves |
 | `Watch:DevFileProvider:ExtensionDirectory` | blank | Where `extension/` is, for the harness page |
 
-The Watch section sets only these; a session's scratch directory, the transcript
-cache and the Bad Words List always follow `Storage`, so there is one place to
-move the data rather than two that can disagree.
+The Watch section sets only these; a session's scratch directory, the kept
+downloads (`watch-audio/`), the transcript cache and the Bad Words List always
+follow `Storage`, so there is one place to move the data rather than two that
+can disagree.
 
 > **`Watch:DevFileProvider` is for developing this tool, and must stay off.**
 > Turned on, the service also accepts a `file` provider for the files in the

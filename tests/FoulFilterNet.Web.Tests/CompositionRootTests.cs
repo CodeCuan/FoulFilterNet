@@ -252,6 +252,14 @@ public sealed class WhenTheHostComposesWatchSessions : IDisposable
     public void WorksInAWatchFolderOfScratch() =>
         _watch.ScratchDirectory.ShouldBe(Path.Combine(_storage.ScratchDirectory, "watch"));
 
+    /// <summary>
+    /// W23: beside the transcripts, not under scratch, which startup
+    /// housekeeping empties - a restart is exactly when the download is wanted.
+    /// </summary>
+    [Fact]
+    public void KeepsDownloadsInTheDataDirectory() =>
+        _watch.AudioCacheDirectory.ShouldBe(Path.Combine(_storage.DataDirectory, "watch-audio"));
+
     [Fact]
     public void KeepsTheDefaultIdleTimeout() =>
         _watch.IdleTimeout.ShouldBe(TimeSpan.FromMinutes(2));
@@ -304,6 +312,8 @@ public sealed class WhenWatchAndSourcesAreConfigured : IDisposable
             builder.UseSetting("Sources:DenoPath", @"C:\tools\deno.exe");
             builder.UseSetting("Watch:IdleTimeout", "00:05:00");
             builder.UseSetting("Watch:ScratchDirectory", @"C:\somewhere\else");
+            builder.UseSetting("Watch:AudioCacheDirectory", @"C:\somewhere\else");
+            builder.UseSetting("Watch:AudioRetention", "7.00:00:00");
         }).Services;
     }
 
@@ -331,6 +341,23 @@ public sealed class WhenWatchAndSourcesAreConfigured : IDisposable
     /// The paths follow <c>Storage</c>, like a Job's, whatever the Watch section
     /// says: one place to move the data, not two that can disagree.
     /// </summary>
+    [Fact]
+    public void KeepsDownloadsUnderStorageRegardless() =>
+        _services
+            .GetRequiredService<WatchSessionManager>()
+            .Options.AudioCacheDirectory.ShouldBe(
+                Path.Combine(
+                    _services.GetRequiredService<IOptions<StorageOptions>>().Value.DataDirectory,
+                    "watch-audio"
+                )
+            );
+
+    [Fact]
+    public void UsesTheConfiguredAudioRetention() =>
+        _services
+            .GetRequiredService<WatchSessionManager>()
+            .Options.AudioRetention.ShouldBe(TimeSpan.FromDays(7));
+
     [Fact]
     public void KeepsScratchUnderStorageRegardless() =>
         _services

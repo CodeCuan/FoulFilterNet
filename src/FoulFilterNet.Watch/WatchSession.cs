@@ -31,6 +31,11 @@ namespace FoulFilterNet.Watch;
 /// session dropped or lost to a restart is resumed by the next; null saves
 /// nothing.
 /// </param>
+/// <param name="AudioCache">
+/// Where each video's download is kept until its Transcript is saved (W23),
+/// so a resumed session converts it without fetching; null fetches into the
+/// session's scratch directory every time.
+/// </param>
 public sealed record WatchSessionServices(
     IWebAudioSource Source,
     IAudioPreparer Audio,
@@ -41,7 +46,8 @@ public sealed record WatchSessionServices(
     TimeProvider Time,
     ILogger Logger,
     CutPadding? Padding = null,
-    WindowStore? Windows = null
+    WindowStore? Windows = null,
+    WatchAudioCache? AudioCache = null
 );
 
 /// <summary>
@@ -111,8 +117,17 @@ public sealed record WatchSessionServices(
 /// before anything is heard and the scheduler never asks for them. Into the
 /// provisional plan go only the windows the claimed duration fixes and the
 /// plan holds exactly; the rest are resumed when the real plan is swapped in.
-/// The audio is not kept: it is fetched and converted again, which is minutes
-/// at most against the hours a long video takes to hear.
+/// </para>
+/// <para>
+/// <b>Kept audio (W23).</b> With a <see cref="WatchAudioCache"/>, the download
+/// is kept per video instead of in scratch, the session holds the video for
+/// its whole run so a sweep cannot take it, and a later session opens it
+/// instead of fetching - then carries on exactly as if it had fetched: same
+/// title, same claimed duration and so the same provisional plan, the same
+/// growing WAV in its own scratch directory. It is deleted once the Transcript
+/// is saved, and when it will not convert: a session never fetches twice, and
+/// the next one (after <see cref="WatchOptions.FailedRetention"/>) fetches
+/// afresh.
 /// </para>
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.SuppressMessage(
@@ -411,6 +426,11 @@ public sealed partial class WatchSession
         Task<string>? converting = null;
         var warming = Task.CompletedTask;
         using var conversion = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var cache = _services.AudioCache;
+
+        // Before anything else, so no sweep can take the audio between the
+        // Transcript lookup and the open; released before Completion.
+        var hold = cache?.Hold(Video);
 
         try
         {
@@ -433,9 +453,7 @@ public sealed partial class WatchSession
             scratch = Path.Combine(_services.ScratchDirectory, $"{Video.Key}-{Guid.NewGuid():N}");
 
             MoveTo(WatchState.Fetching);
-            var audio = await _services
-                .Source.FetchAudioAsync(Video, scratch, cancellationToken)
-                .ConfigureAwait(false);
+            var audio = await FetchAsync(cache, scratch, cancellationToken).ConfigureAwait(false);
 
             lock (_gate)
             {
@@ -486,7 +504,17 @@ public sealed partial class WatchSession
                 );
             }
 
-            wav = await converting.ConfigureAwait(false);
+            try
+            {
+                wav = await converting.ConfigureAwait(false);
+            }
+            catch (Exception) when (cache is not null && !cancellationToken.IsCancellationRequested)
+            {
+                // FFmpeg could not read it: whatever is wrong with it, a later
+                // session must not trip over the same file.
+                cache.Delete(Video);
+                throw;
+            }
 
             await warming.ConfigureAwait(false);
             var analysis = await _services
@@ -527,6 +555,7 @@ public sealed partial class WatchSession
                 // Only once the Transcript is saved: until then they are all
                 // the next session would have.
                 _services.Windows?.Clear(SavedWindowsDigest(Video));
+                cache?.Delete(Video);
             }
 
             End(WatchState.Complete, reason: null);
@@ -582,8 +611,38 @@ public sealed partial class WatchSession
             // Never faults. Waited for so that a session that has finished has
             // nothing of its own still running on the engine.
             await warming.ConfigureAwait(false);
+            hold?.Dispose();
             _completion.TrySetResult();
         }
+    }
+
+    /// <summary>
+    /// The video's audio: the kept download when there is a trustworthy one,
+    /// else fetched - into the cache when there is one, into
+    /// <paramref name="scratch"/> otherwise.
+    /// </summary>
+    private async Task<WebAudio> FetchAsync(
+        WatchAudioCache? cache,
+        string scratch,
+        CancellationToken cancellationToken
+    )
+    {
+        if (cache is null)
+        {
+            return await _services
+                .Source.FetchAudioAsync(Video, scratch, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (cache.TryOpen(Video) is { } kept)
+        {
+            LogKeptAudio(Video.Key);
+            return kept;
+        }
+
+        return await cache
+            .FetchAsync(_services.Source, Video, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -649,6 +708,9 @@ public sealed partial class WatchSession
 
         End(WatchState.Complete, reason: null);
         LogResumed(Video.Key);
+
+        // Only left over if a delete failed once the Transcript was saved.
+        _services.AudioCache?.Delete(Video);
         return true;
     }
 
@@ -946,6 +1008,7 @@ public sealed partial class WatchSession
         catch (ArgumentException) when (_resumedCount > 0)
         {
             _services.Windows?.Clear(SavedWindowsDigest(Video));
+            _services.AudioCache?.Delete(Video);
             throw;
         }
     }
@@ -1141,6 +1204,12 @@ public sealed partial class WatchSession
         Message = "Watch Session {Key}: hearing from the playhead at {Playhead} s with {Written} s of the analysis audio written; the rest is still converting"
     )]
     private partial void LogHearingWhileConverting(string key, double playhead, double written);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Watch Session {Key}: converting the audio kept from an earlier session; nothing to fetch"
+    )]
+    private partial void LogKeptAudio(string key);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Watch Session {Key}: cancelled")]
     private partial void LogCancelled(string key);
