@@ -29,11 +29,16 @@
 //   catching up after "Play now", blue preparing, red a problem, grey
 //   otherwise. It pulses through the Web Animations API, which, unlike a
 //   @keyframes rule, needs no stylesheet a page CSP could refuse.
+// - A small pill after the dot counts the Hits censored in this video (D08,
+//   `toggle.count`, worded by toggle.js's `countView`), hidden while there is
+//   no count. Its aria-live is off: a polite live region would announce every
+//   new Hit the filter finds ahead of the playhead, which is noise, and
+//   could give away what is coming.
 
-import { statusView, switchView } from './toggle.js';
+import { countView, statusView, switchView } from './toggle.js';
 
 /**
- * @typedef {{ visible: boolean, enabled: boolean, status?: string }} SwitchModel
+ * @typedef {{ visible: boolean, enabled: boolean, status?: string, count?: { found: number, played: number, complete: boolean } | null }} SwitchModel
  *
  * @typedef {object} StyledElement
  * @property {{ setProperty(name: string, value: string, priority?: string): void }} style
@@ -135,7 +140,43 @@ export function createPlayerSwitch({ document, onToggle }) {
     'margin-inline-start': '2px',
     background: statusView('idle').color,
   });
-  root.append(button, dot);
+
+  const count = document.createElement('span');
+  count.setAttribute('data-part', 'count');
+  count.setAttribute('role', 'status');
+  count.setAttribute('aria-live', 'off');
+  styleOf(count, {
+    display: 'none',
+    'min-width': '10px',
+    padding: '0 6px',
+    'margin-inline-start': '6px',
+    'border-radius': '9px',
+    background: 'var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.1))',
+    color: 'var(--yt-spec-text-secondary, #606060)',
+    'font-family': 'Roboto, Arial, sans-serif',
+    'font-size': '11px',
+    'line-height': '16px',
+    'font-variant-numeric': 'tabular-nums',
+    'text-align': 'center',
+    cursor: 'default',
+    'user-select': 'none',
+  });
+  root.append(button, dot, count);
+
+  /** What the pill shows, as text and title; empty while hidden. */
+  let shownCount = '';
+
+  /** @param {SwitchModel['count']} model */
+  function showCount(model) {
+    const view = model ? countView(model) : null;
+    const key = view ? `${view.text}|${view.title}` : '';
+    if (key === shownCount) return;
+    count.style.setProperty('display', view ? 'inline-block' : 'none', 'important');
+    count.textContent = view?.text ?? '';
+    count.title = view?.title ?? '';
+    if (view) count.setAttribute('aria-label', view.label);
+    shownCount = key;
+  }
 
   /** @type {string | null} */
   let shownStatus = null;
@@ -207,6 +248,7 @@ export function createPlayerSwitch({ document, onToggle }) {
       const on = model?.enabled !== false;
       if (on !== enabled) show(on);
       showStatus(model?.status);
+      showCount(model?.count);
       const display = model?.visible ? 'flex' : 'none';
       if (display !== shownDisplay) {
         shownDisplay = display;

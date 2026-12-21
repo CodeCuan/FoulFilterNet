@@ -135,6 +135,18 @@
 //   (the playhead is heard), and `catching-up` (playing a stretch not yet
 //   heard: only after "Play now", or with failPolicy `open`).
 //
+// Decided (D08, the swear count):
+// - `toggle.count` is the pill after the dot: `{found, played, complete}`,
+//   one per Hit held. The server pads and merges before serving, so a Hit is
+//   one bleep or mute. All of them, inside Coverage or not, as censored: one
+//   outside it may still merge with a neighbour, so the count can fall by one
+//   as the filter hears ahead. `played` is the Hits whose end the playhead
+//   has passed (offsetMs aside: it is a count, not a timing).
+// - Null, so the pill is hidden, until the first answer (nothing is known
+//   yet, and "0" would claim the video is clean), when switched off, away
+//   from a watch page, during an ad, and for a failed or unsupported video.
+//   Zero is shown once an answer says none have been found.
+//
 // Decided (W17, time to first play):
 // - A seek makes the next heartbeat due at once (or as soon as the one in
 //   flight is answered), so the server picks its next window from the new
@@ -226,7 +238,10 @@ import { OFF_COLOR, OFF_TITLE } from './toggle.js';
  * @property {OverlayModel & { showEnable?: boolean }} overlay
  * @property {Badge} badge
  * @property {boolean} miniplayer  The miniplayer is playing and muted.
- * @property {{ visible: boolean, enabled: boolean, status: SwitchStatus }} toggle  The under-player switch and its dot.
+ * @property {{ visible: boolean, enabled: boolean, status: SwitchStatus, count: SwearCount | null }} toggle
+ *   The under-player switch, its dot and its swear count.
+ *
+ * @typedef {{ found: number, played: number, complete: boolean }} SwearCount
  *
  * @typedef {'off' | 'idle' | 'preparing' | 'problem' | 'filtering' | 'catching-up'} SwitchStatus
  *
@@ -763,6 +778,22 @@ function switchStatus(state, gate, media) {
 
 /**
  * @param {SessionState} state
+ * @param {Media} media
+ * @returns {SwearCount | null}
+ */
+function swearCount(state, media) {
+  const hits = state.hits;
+  if (hits === null || state.view === null || !state.settingsLoaded || !state.settings.enabled) return null;
+  if (state.page.phase !== 'watching' || state.page.adShowing || videoFailed(state)) return null;
+  return Object.freeze({
+    found: hits.length,
+    played: hits.filter((hit) => hit.end <= media.position).length,
+    complete: state.view.state === 'complete',
+  });
+}
+
+/**
+ * @param {SessionState} state
  * @param {GateDecision | SessionHold} gate
  * @param {OverlayModel} overlay
  * @param {boolean} miniplayer
@@ -839,6 +870,7 @@ export function deriveSession(state, media) {
       visible: state.settingsLoaded && state.page.phase === 'watching',
       enabled: state.settings.enabled,
       status: state.settingsLoaded ? switchStatus(state, gate, m) : 'idle',
+      count: swearCount(state, m),
     },
   };
 }

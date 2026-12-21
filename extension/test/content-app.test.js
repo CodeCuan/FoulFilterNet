@@ -1297,6 +1297,12 @@ describe('content app: the on/off toggle (D01)', () => {
     assert.equal(typeof h.switchModel.model.status, 'string');
   });
 
+  it('hands the switch the swear count (D08)', async () => {
+    const h = await start();
+    await h.clock.advance(HEARTBEAT_MS);
+    assert.equal(h.switchModel.model.count.found, 1);
+  });
+
   it('shows the switch off when disabled', async () => {
     const h = await start({ settings: { enabled: false } });
     assert.equal(h.switchModel.model.enabled, false);

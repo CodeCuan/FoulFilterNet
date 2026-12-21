@@ -363,6 +363,10 @@ The toolbar badge says what the extension is doing on that tab: `✓` filtering,
 `MUTE` the miniplayer muted, `OFF` disabled, `!` something is wrong; its tooltip
 says more. The switch under the player has a dot that says the same: green
 filtering, amber catching up, blue preparing, red a problem, grey otherwise.
+After the dot a small grey pill counts the swears censored in this video so
+far, one per bleep or mute; its tooltip says how many have already played and
+whether the whole video has been heard yet. It is hidden until the first
+answer, while off, during an ad, and when the video could not be prepared.
 An overlay appears over the player only while playback is being held, gives the
 reason, and offers **Play now** for that video (and **Enable sound** when
 Chrome has suspended the page's audio until a click). **Play now** plays at

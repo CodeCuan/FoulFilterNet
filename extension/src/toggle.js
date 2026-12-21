@@ -78,6 +78,32 @@ export function statusView(status) {
   return Object.hasOwn(STATUS_VIEWS, status ?? '') ? STATUS_VIEWS[/** @type {keyof STATUS_VIEWS} */ (status)] : STATUS_VIEWS.idle;
 }
 
+/** Past this the pill would outgrow the dot it sits beside. */
+const COUNT_CAP = 999;
+
+/**
+ * The swear count beside the dot (D08), from session.js's `toggle.count`.
+ * One per Hit: the server pads and merges before it serves them, so a Hit is
+ * one bleep or mute, which is what a viewer hears and would count. The pill
+ * shows only the number found; how many have played is in the tooltip,
+ * because "3/12" under a video reads as a page count or a rating.
+ *
+ * @param {{ found: number, played: number, complete: boolean }} count
+ * @returns {{ text: string, title: string, label: string }}
+ */
+export function countView({ found, played, complete }) {
+  const text = found > COUNT_CAP ? `${COUNT_CAP}+` : String(found);
+  const swears = `${found} swear${found === 1 ? '' : 's'}`;
+  let title;
+  if (found === 0) {
+    title = complete ? 'FoulFilter heard no swearing in this video.' : 'FoulFilter: no swearing found so far; it is still listening ahead.';
+  } else {
+    const what = complete ? `${swears} in this video` : `${swears} found so far (more may come as it listens ahead)`;
+    title = `FoulFilter censors ${what}, ${played} already censored.`;
+  }
+  return { text, title, label: title };
+}
+
 /**
  * The popup's one line under the switch. When on, the active tab's toolbar
  * title is the best account of what is happening there (each YouTube tab

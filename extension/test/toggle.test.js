@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, STORAGE_KEY, createSettingsStore } from '../src/setti
 import {
   OFF_COLOR,
   applyToggle,
+  countView,
   createToggle,
   globalBadge,
   popupStatus,
@@ -152,6 +153,54 @@ describe('toggle: statusView (D07)', () => {
 
   it('treats an unknown status as idle', () => {
     assert.deepEqual(statusView('nonsense'), statusView('idle'));
+  });
+});
+
+describe('toggle: countView (D08)', () => {
+  const count = (found, played = 0, complete = false) => countView({ found, played, complete });
+
+  it('shows the number found', () => {
+    assert.equal(count(12).text, '12');
+  });
+
+  it('shows zero rather than nothing', () => {
+    assert.equal(count(0).text, '0');
+  });
+
+  it('caps a long number so the pill stays small', () => {
+    assert.equal(count(1234).text, '999+');
+  });
+
+  it('says how many have been found so far while still hearing', () => {
+    assert.match(count(12).title, /12 swears found so far/);
+  });
+
+  it('says more may come while still hearing', () => {
+    assert.match(count(12).title, /more/i);
+  });
+
+  it('says the count is for the whole video once complete', () => {
+    assert.match(count(12, 0, true).title, /12 swears in this video/);
+  });
+
+  it('says how many have already been censored', () => {
+    assert.match(count(12, 3).title, /3 already censored/);
+  });
+
+  it('says one swear in the singular', () => {
+    assert.match(count(1).title, /1 swear found/);
+  });
+
+  it('says when nothing has been found', () => {
+    assert.match(count(0).title, /no swearing found so far/i);
+  });
+
+  it('says when a complete video has none', () => {
+    assert.match(count(0, 0, true).title, /no swearing in this video/i);
+  });
+
+  it('says the same to assistive technology', () => {
+    assert.equal(count(12, 3).label, count(12, 3).title);
   });
 });
 

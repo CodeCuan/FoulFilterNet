@@ -1849,6 +1849,71 @@ describe('session: the status beside the switch (D07)', () => {
   });
 });
 
+describe('session: the swear count beside the dot (D08)', () => {
+  const count = (state, m = media()) => deriveSession(state, m).toggle.count;
+  const HITS = [
+    { start: 10, end: 11, phrase: 'x' },
+    { start: 20, end: 21, phrase: 'y' },
+    { start: 30, end: 31, phrase: 'z' },
+  ];
+
+  it('has none before the first answer', () => {
+    assert.equal(count(watching()), null);
+  });
+
+  it('counts the Hits the snapshot holds, one per censored stretch', () => {
+    assert.equal(count(answered(watching(), view({ hits: HITS }))).found, 3);
+  });
+
+  it('counts zero when nothing has been found yet', () => {
+    assert.equal(count(answered(watching(), view({ hits: [] }))).found, 0);
+  });
+
+  it('counts the Hits whose end the playhead has passed as played', () => {
+    assert.equal(count(answered(watching(), view({ hits: HITS })), media({ position: 21 })).played, 2);
+  });
+
+  it('counts none as played at the start', () => {
+    assert.equal(count(answered(watching(), view({ hits: HITS }))).played, 0);
+  });
+
+  it('is not complete while the session is still hearing', () => {
+    assert.equal(count(answered(watching())).complete, false);
+  });
+
+  it('is complete once the whole video is heard', () => {
+    assert.equal(count(answered(watching(), view({ state: 'complete' }))).complete, true);
+  });
+
+  it('keeps its count across an unchanged reply', () => {
+    const s = answered(answered(watching(), view({ hits: HITS })), unchanged({ revision: 1 }));
+    assert.equal(count(s).found, 3);
+  });
+
+  it('grows as more is heard', () => {
+    const s = answered(answered(watching(), view({ hits: [HIT] })), view({ hits: HITS, revision: 2 }));
+    assert.equal(count(s).found, 3);
+  });
+
+  it('has none when switched off', () => {
+    const s = reduceSession(answered(watching()), loaded({ enabled: false }));
+    assert.equal(count(s), null);
+  });
+
+  it('has none during an ad', () => {
+    assert.equal(count(answered(watching({ adShowing: true }))), null);
+  });
+
+  it('has none when the video failed', () => {
+    assert.equal(count(answered(watching(), view({ state: 'failed', coverage: [], hits: [] }))), null);
+  });
+
+  it('forgets the count on a new video', () => {
+    const s = reduceSession(answered(watching()), onPage({ videoId: B, generation: 2 }));
+    assert.equal(count(s), null);
+  });
+});
+
 describe('session: waiting for Doorman to start the service (D04)', () => {
   /** A snapshot as launcher.js stores it. */
   const snapshot = (over = {}) =>
