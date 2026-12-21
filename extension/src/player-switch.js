@@ -1,5 +1,5 @@
 // The on/off switch under the YouTube player (D01): a small "FoulFilter  On"
-// pill at the right of the video's title row. Adapter over an injected
+// pill on a row of its own, at the left, just above the video's title. Adapter over an injected
 // document; what it shows comes from session.js (`derived.toggle`) and
 // toggle.js (`switchView`), and a click only reports the wanted state.
 //
@@ -10,12 +10,12 @@
 //   if the container was replaced. Rejected: a slot inside YouTube's own
 //   button row (`#top-level-buttons-computed`), which YouTube rebuilds per
 //   video and which moves between layouts.
-// - It shares the title's row rather than taking one of its own: a row of its
-//   own pushed everything under the player down. `#below` is already
-//   `position: relative`, so the host is absolute at its top right, 28 px
-//   tall (one line of the h1, measured), and the title is given end padding
-//   as wide as the switch so a long title wraps before it, not under it. The
-//   padding is taken back whenever the switch is hidden or leaves.
+// - It is in the normal flow, a row of its own (D06). D01 had it absolute at
+//   the top right of `#below`, sharing the title's row with end padding on the
+//   title; in a wide window YouTube's metadata laid out over it (the view
+//   count sat on the switch), and nothing absolute follows YouTube's reflows.
+//   In the flow, YouTube's layout carries it at every width; the cost is one
+//   short row pushing the rest down, which the user accepted.
 // - An extension reload leaves the old content script's switch in the page
 //   with a dead context, so a host with our id that is not ours is removed
 //   rather than shown beside the new one.
@@ -37,13 +37,6 @@ import { switchView } from './toggle.js';
 
 /** The column under the player on a watch page. */
 export const BELOW_SELECTOR = 'ytd-watch-flexy #below';
-
-/** The title row on a watch page, inside `#below`. */
-export const TITLE_SELECTOR = 'ytd-watch-metadata #title';
-
-/** Title padding when the switch has no layout to measure (it is hidden, or a test). */
-const FALLBACK_RESERVE_PX = 150;
-const RESERVE_GAP_PX = 12;
 
 /** The host element's id, for finding (and de-duplicating) it in the page. */
 export const SWITCH_HOST_ID = 'foulfilter-switch';
@@ -71,13 +64,11 @@ export function createPlayerSwitch({ document, onToggle }) {
   host.id = SWITCH_HOST_ID;
   styleOf(host, {
     display: 'none',
-    position: 'absolute',
-    top: '0',
-    right: '0',
-    height: '28px',
+    position: 'static',
+    'justify-content': 'flex-start',
     'align-items': 'center',
-    'z-index': '1',
     margin: '0',
+    'margin-bottom': '4px',
   });
 
   const root = host.attachShadow({ mode: 'closed' });
@@ -134,26 +125,6 @@ export function createPlayerSwitch({ document, onToggle }) {
   let enabled = true;
   let shownDisplay = 'none';
   let destroyed = false;
-  /** @type {any} The title we padded, and by how much. */
-  let padded = null;
-  let reserve = '';
-
-  /** @param {any} title  The title to keep clear of the switch; null for none. */
-  function clearTitle(title) {
-    if (padded && padded !== title) {
-      padded.style.removeProperty?.('padding-inline-end');
-      padded = null;
-      reserve = '';
-    }
-    if (!title) return;
-    const width = host.offsetWidth > 0 ? host.offsetWidth : FALLBACK_RESERVE_PX;
-    const wanted = `${width + RESERVE_GAP_PX}px`;
-    if (padded === title && reserve === wanted) return;
-    title.style.setProperty('padding-inline-end', wanted, 'important');
-    padded = title;
-    reserve = wanted;
-  }
-
   /** @param {Event} event */
   function onClick(event) {
     event.stopPropagation();
@@ -189,7 +160,6 @@ export function createPlayerSwitch({ document, onToggle }) {
     render(model, container) {
       if (destroyed) return;
       if (container == null) {
-        clearTitle(null);
         host.remove();
         return;
       }
@@ -204,7 +174,6 @@ export function createPlayerSwitch({ document, onToggle }) {
         shownDisplay = display;
         host.style.setProperty('display', display, 'important');
       }
-      clearTitle(display === 'flex' ? (container.querySelector?.(TITLE_SELECTOR) ?? null) : null);
     },
 
     /** Take the switch out of the page for good. Idempotent. */
@@ -212,7 +181,6 @@ export function createPlayerSwitch({ document, onToggle }) {
       if (destroyed) return;
       destroyed = true;
       button.removeEventListener('click', onClick);
-      clearTitle(null);
       host.remove();
     },
   };

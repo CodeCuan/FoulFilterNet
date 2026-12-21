@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { BELOW_SELECTOR, SWITCH_HOST_ID, TITLE_SELECTOR, createPlayerSwitch } from '../src/player-switch.js';
+import { BELOW_SELECTOR, SWITCH_HOST_ID, createPlayerSwitch } from '../src/player-switch.js';
 
 class FakeStyle {
   values = new Map();
@@ -109,7 +109,6 @@ function setup() {
   const metadata = new FakeElement('ytd-watch-metadata');
   const title = new FakeElement('div');
   title.id = 'title';
-  title.selectors = [TITLE_SELECTOR];
   metadata.append(title);
   below.append(metadata);
   document.body.append(below);
@@ -201,65 +200,29 @@ describe('player switch: placement', () => {
   });
 });
 
-describe('player switch: sharing the title row', () => {
-  const RESERVE = 'padding-inline-end';
-
-  it('is taken out of the flow, so nothing under the player moves down', () => {
+describe('player switch: a row of its own above the title', () => {
+  it('stays in the flow, so it moves with YouTube at every width', () => {
     const s = setup();
     s.sw.render(ON, s.below);
-    assert.equal(s.sw.host.style.get('position'), 'absolute');
+    assert.equal(s.sw.host.style.get('position'), 'static');
   });
 
-  it('sits at the top of the column, level with the title', () => {
+  it('sits at the left, where the title starts', () => {
     const s = setup();
     s.sw.render(ON, s.below);
-    assert.deepEqual([s.sw.host.style.get('top'), s.sw.host.style.get('right')], ['0', '0']);
+    assert.equal(s.sw.host.style.get('justify-content'), 'flex-start');
   });
 
-  it('is as tall as a line of the title, so it centres on it', () => {
+  it('keeps a little space between itself and the title', () => {
     const s = setup();
     s.sw.render(ON, s.below);
-    assert.equal(s.sw.host.style.get('height'), '28px');
+    assert.ok(parseInt(s.sw.host.style.get('margin-bottom'), 10) > 0);
   });
 
-  it('finds the title inside the watch metadata', () => {
-    assert.equal(TITLE_SELECTOR, 'ytd-watch-metadata #title');
-  });
-
-  it('keeps the title clear of it while shown', () => {
+  it('leaves the title alone', () => {
     const s = setup();
     s.sw.render(ON, s.below);
-    assert.ok(parseInt(s.title.style.get(RESERVE), 10) > 0);
-  });
-
-  it('gives the title its room back while hidden', () => {
-    const s = setup();
-    s.sw.render(ON, s.below);
-    s.sw.render(HIDDEN, s.below);
-    assert.equal(s.title.style.get(RESERVE), undefined);
-  });
-
-  it('gives the title its room back when it leaves the page', () => {
-    const s = setup();
-    s.sw.render(ON, s.below);
-    s.sw.render(ON, null);
-    assert.equal(s.title.style.get(RESERVE), undefined);
-  });
-
-  it('gives the title its room back when destroyed', () => {
-    const s = setup();
-    s.sw.render(ON, s.below);
-    s.sw.destroy();
-    assert.equal(s.title.style.get(RESERVE), undefined);
-  });
-
-  it('keeps a title YouTube rendered late clear of it', () => {
-    const s = setup();
-    s.title.remove();
-    s.sw.render(ON, s.below);
-    s.below.children[1].append(s.title);
-    s.sw.render(ON, s.below);
-    assert.ok(parseInt(s.title.style.get(RESERVE), 10) > 0);
+    assert.equal(s.title.style.values.size, 0);
   });
 });
 
