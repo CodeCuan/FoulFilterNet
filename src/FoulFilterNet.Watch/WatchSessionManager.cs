@@ -1,5 +1,6 @@
 using FoulFilterNet.Domain;
 using FoulFilterNet.Domain.Abstractions;
+using FoulFilterNet.Pipeline;
 using FoulFilterNet.Sources;
 using FoulFilterNet.Transcription;
 using Microsoft.Extensions.Logging;
@@ -50,7 +51,10 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
 
     private bool _disposed;
 
-    /// <summary>A manager whose sessions use these adapters and options.</summary>
+    /// <summary>
+    /// A manager whose sessions use these adapters and options, saving the
+    /// windows they hear in <paramref name="windows"/> when given (W22).
+    /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">An option's time span is not positive.</exception>
     /// <exception cref="ArgumentException">An option's path is blank.</exception>
     public WatchSessionManager(
@@ -62,7 +66,8 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
         WatchOptions options,
         TimeProvider? time = null,
         ILoggerFactory? loggerFactory = null,
-        CutPadding? cutPadding = null
+        CutPadding? cutPadding = null,
+        WindowStore? windows = null
     )
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -84,7 +89,8 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
             options.ScratchDirectory,
             _time,
             (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<WatchSession>(),
-            cutPadding ?? CutPadding.Default
+            cutPadding ?? CutPadding.Default,
+            windows
         );
     }
 

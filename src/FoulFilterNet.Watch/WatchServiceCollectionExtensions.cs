@@ -93,7 +93,9 @@ public static class WatchServiceCollectionExtensions
             provider.GetRequiredService<TimeProvider>(),
             provider.GetService<ILoggerFactory>(),
             // The host's CutPadding (priority words wider), so Watch pads as Jobs do.
-            provider.GetService<CutPadding>()
+            provider.GetService<CutPadding>(),
+            // Beside the transcripts, as a file job saves its windows (W22).
+            new WindowStore(options.TranscriptDirectory)
         );
     }
 }

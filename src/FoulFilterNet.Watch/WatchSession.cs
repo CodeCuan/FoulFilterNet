@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using FoulFilterNet.Domain;
 using FoulFilterNet.Domain.Abstractions;
+using FoulFilterNet.Pipeline;
 using FoulFilterNet.Sources;
 using FoulFilterNet.Transcription;
 using Microsoft.Extensions.Logging;
@@ -23,6 +26,11 @@ namespace FoulFilterNet.Watch;
 /// How Hits are padded - priority words wider, as a job pads them; null is
 /// <see cref="CutPadding.Default"/>.
 /// </param>
+/// <param name="Windows">
+/// Where each window heard is saved until the Transcript is (W22), so a
+/// session dropped or lost to a restart is resumed by the next; null saves
+/// nothing.
+/// </param>
 public sealed record WatchSessionServices(
     IWebAudioSource Source,
     IAudioPreparer Audio,
@@ -32,7 +40,8 @@ public sealed record WatchSessionServices(
     string ScratchDirectory,
     TimeProvider Time,
     ILogger Logger,
-    CutPadding? Padding = null
+    CutPadding? Padding = null,
+    WindowStore? Windows = null
 );
 
 /// <summary>
@@ -92,6 +101,19 @@ public sealed record WatchSessionServices(
 /// revision and re-runs the rules over what has been heard without
 /// transcribing again. That holds for a complete session too.
 /// </para>
+/// <para>
+/// <b>Saved windows (W22).</b> Each window heard is saved, as words, with
+/// <see cref="WindowStore.ForAnyPlan"/> under <see cref="SavedWindowsDigest"/>
+/// and the engine's <see cref="IHearingKey"/>, and they are deleted once the
+/// Transcript is saved. A session that finds some - its predecessor was
+/// dropped after <see cref="WatchOptions.IdleTimeout"/>, or the server
+/// restarted - finishes them as soon as it has a plan, so they are Coverage
+/// before anything is heard and the scheduler never asks for them. Into the
+/// provisional plan go only the windows the claimed duration fixes and the
+/// plan holds exactly; the rest are resumed when the real plan is swapped in.
+/// The audio is not kept: it is fetched and converted again, which is minutes
+/// at most against the hours a long video takes to hear.
+/// </para>
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.SuppressMessage(
     "Design",
@@ -137,6 +159,12 @@ public sealed partial class WatchSession
     private WatchProgress? _progress;
     private bool _fromCache;
     private double? _realtimeFactor;
+
+    /// <summary>Where this session saves its windows; null when it cannot.</summary>
+    private SavedWindows? _saved;
+
+    /// <summary>How many windows were resumed rather than heard.</summary>
+    private int _resumedCount;
 
     private double _playheadSeconds;
     private DateTimeOffset _lastHeartbeatAt;
@@ -393,6 +421,11 @@ public sealed partial class WatchSession
                 return;
             }
 
+            _saved = _services.Windows?.ForAnyPlan(
+                SavedWindowsDigest(Video),
+                (_services.Engine as IHearingKey)?.HearingKey
+            );
+
             // A miss: the model is needed, and loading it takes as long again
             // as a short video's fetch, so it loads while the audio is fetched.
             warming = WarmUpAsync(cancellationToken);
@@ -461,18 +494,21 @@ public sealed partial class WatchSession
                 .ConfigureAwait(false);
             await using (analysis.ConfigureAwait(false))
             {
+                var saved = await LoadSavedAsync(analysis.Windows, cancellationToken)
+                    .ConfigureAwait(false);
                 lock (_gate)
                 {
                     // After hearing the WAV as it grew, the real plan replaces
                     // the provisional one; the windows heard are in it unchanged.
                     _progress =
-                        _progress?.WithPlan(analysis.Windows, analysis.DurationSeconds)
+                        ReplanOrForget(_progress, analysis.Windows, analysis.DurationSeconds)
                         ?? WatchProgress.Start(
                             analysis.Windows,
                             analysis.DurationSeconds,
                             badWords,
                             _services.Padding
                         );
+                    _progress = Resume(_progress, saved, analysis.Windows.Count);
                     _durationSeconds = analysis.DurationSeconds;
                     _state = WatchState.Transcribing;
                 }
@@ -486,7 +522,13 @@ public sealed partial class WatchSession
                     .ConfigureAwait(false);
             }
 
-            await SaveAsync(cancellationToken).ConfigureAwait(false);
+            if (await SaveAsync(cancellationToken).ConfigureAwait(false))
+            {
+                // Only once the Transcript is saved: until then they are all
+                // the next session would have.
+                _services.Windows?.Clear(SavedWindowsDigest(Video));
+            }
+
             End(WatchState.Complete, reason: null);
             LogComplete(Video.Key);
         }
@@ -651,6 +693,25 @@ public sealed partial class WatchSession
         await using (analysis.ConfigureAwait(false))
         {
             var plan = analysis.Windows;
+
+            // Only the windows the claim fixes: the real plan is certain to
+            // hold those unchanged, which WithPlan insists on. The others wait
+            // for the real plan.
+            var saved = await LoadSavedAsync(plan, cancellationToken).ConfigureAwait(false);
+            var resumable = TranscriptionWindows.FixedPrefixCount(claimed);
+            if (saved.Keys.Any(index => index < resumable))
+            {
+                lock (_gate)
+                {
+                    _progress = Resume(
+                        WatchProgress.Start(plan, claimed, badWords, _services.Padding),
+                        saved,
+                        resumable
+                    );
+                    _durationSeconds = claimed;
+                    _state = WatchState.Transcribing;
+                }
+            }
             while (!converting.IsCompleted)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -764,13 +825,128 @@ public sealed partial class WatchSession
             .ConfigureAwait(false);
         var elapsed = _services.Time.GetElapsedTime(started);
 
+        TranscriptionWindow window;
         lock (_gate)
         {
             // Swapped under the lock so a Bad Words List change applied by a
             // snapshot in the meantime is kept.
             var progress = _progress!;
             _progress = progress.With(index, heard);
-            RecordThroughput(ShareSeconds(progress.Plan[index], progress.DurationSeconds), elapsed);
+            window = progress.Plan[index];
+            RecordThroughput(ShareSeconds(window, progress.DurationSeconds), elapsed);
+        }
+
+        if (_saved is { } saved)
+        {
+            try
+            {
+                // Not cancelled: the window has cost the GPU its time, and a
+                // session cancelled because it was dropped is exactly the one
+                // whose windows the next session wants.
+                await saved
+                    .SaveAsync(index, window, heard, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                // Costs a later session this window, not this one its Hits.
+                LogWindowSaveFailed(exception, Video.Key, index);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The name a video's saved windows go under: <see cref="WindowStore"/>
+    /// wants letters and digits, and a <see cref="VideoRef.Key"/> has a dash
+    /// and is case-sensitive while folder names are not, so it is hashed.
+    /// "watch" in front is not hexadecimal, so it can never be a file's MD5
+    /// content digest - whose job would otherwise clear this video's windows -
+    /// and 128 bits of SHA-256 will not collide between two videos.
+    /// </summary>
+    public static string SavedWindowsDigest(VideoRef video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(video.Key));
+        return "watch" + Convert.ToHexStringLower(hash.AsSpan(0, 16));
+    }
+
+    /// <summary>
+    /// The saved windows <paramref name="plan"/> holds exactly, by index;
+    /// none when nothing is saved for this session. A store that cannot be
+    /// read costs the windows, never the session.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<int, TranscriptionResult>> LoadSavedAsync(
+        IReadOnlyList<TranscriptionWindow> plan,
+        CancellationToken cancellationToken
+    )
+    {
+        if (_saved is null)
+        {
+            return new Dictionary<int, TranscriptionResult>();
+        }
+
+        try
+        {
+            return await _saved.LoadAsync(plan, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogWindowsUnreadable(exception, Video.Key);
+            return new Dictionary<int, TranscriptionResult>();
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="progress"/> with every saved window below
+    /// <paramref name="limit"/> that it has not finished finished, in index
+    /// order. Called under the lock.
+    /// </summary>
+    private WatchProgress Resume(
+        WatchProgress progress,
+        IReadOnlyDictionary<int, TranscriptionResult> saved,
+        int limit
+    )
+    {
+        var resumed = 0;
+        foreach (var (index, heard) in saved.OrderBy(pair => pair.Key))
+        {
+            if (index < limit && !progress.IsFinished(index))
+            {
+                progress = progress.With(index, heard);
+                resumed++;
+            }
+        }
+
+        if (resumed > 0)
+        {
+            _resumedCount += resumed;
+            LogResumedWindows(Video.Key, resumed, progress.Plan.Count);
+        }
+
+        return progress;
+    }
+
+    /// <summary>
+    /// <see cref="WatchProgress.WithPlan"/>, or null with no progress yet. If
+    /// a resumed window is not in the real plan - only possible if the video's
+    /// audio changed under the same key since it was saved - the saved windows
+    /// are deleted before the failure is thrown, so the next session starts
+    /// afresh instead of failing the same way. Called under the lock.
+    /// </summary>
+    private WatchProgress? ReplanOrForget(
+        WatchProgress? progress,
+        IReadOnlyList<TranscriptionWindow> plan,
+        double durationSeconds
+    )
+    {
+        try
+        {
+            return progress?.WithPlan(plan, durationSeconds);
+        }
+        catch (ArgumentException) when (_resumedCount > 0)
+        {
+            _services.Windows?.Clear(SavedWindowsDigest(Video));
+            throw;
         }
     }
 
@@ -802,11 +978,12 @@ public sealed partial class WatchSession
     }
 
     /// <summary>
-    /// Save the stitched Transcript under the video's key. A cache that cannot
-    /// be written costs the next viewing a transcription; it does not take the
-    /// finished Hits away from this one, so a failure is logged, not thrown.
+    /// Save the stitched Transcript under the video's key; whether it was. A
+    /// cache that cannot be written costs the next viewing a transcription; it
+    /// does not take the finished Hits away from this one, so a failure is
+    /// logged, not thrown.
     /// </summary>
-    private async Task SaveAsync(CancellationToken cancellationToken)
+    private async Task<bool> SaveAsync(CancellationToken cancellationToken)
     {
         WatchProgress progress;
         string baseName;
@@ -829,10 +1006,12 @@ public sealed partial class WatchSession
             await _services
                 .Transcripts.SaveAsync(transcript, baseName, cancellationToken)
                 .ConfigureAwait(false);
+            return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             LogSaveFailed(exception, Video.Key);
+            return false;
         }
     }
 
@@ -980,6 +1159,24 @@ public sealed partial class WatchSession
         Message = "Watch Session {Key}: the Transcript could not be saved to the cache"
     )]
     private partial void LogSaveFailed(Exception exception, string key);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Watch Session {Key}: resumed {Count} of {Total} windows an earlier session heard"
+    )]
+    private partial void LogResumedWindows(string key, int count, int total);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Watch Session {Key}: window {Index} could not be saved for a later session"
+    )]
+    private partial void LogWindowSaveFailed(Exception exception, string key, int index);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Watch Session {Key}: the windows an earlier session saved could not be read; hearing them again"
+    )]
+    private partial void LogWindowsUnreadable(Exception exception, string key);
 
     [LoggerMessage(
         Level = LogLevel.Warning,

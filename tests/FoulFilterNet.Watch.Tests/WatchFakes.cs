@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using FoulFilterNet.Domain;
 using FoulFilterNet.Domain.Abstractions;
+using FoulFilterNet.Pipeline;
 using FoulFilterNet.Sources;
 using FoulFilterNet.Transcription;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -237,8 +238,11 @@ internal sealed class WholeFileOnlyPreparer(FakePreparer inner) : IAudioPreparer
 /// the script says it hears, after any <see cref="Gate"/> set for it, moving
 /// the fake clock on by <see cref="WindowTime"/>.
 /// </summary>
-internal sealed class FakeEngine(Script script, FakeTimeProvider time) : IWhisperEngine
+internal sealed class FakeEngine(Script script, FakeTimeProvider time) : IWhisperEngine, IHearingKey
 {
+    /// <summary>What it says it hears with; a test changes it to change the setting.</summary>
+    public string HearingKey { get; set; } = "model=fake;priority=off";
+
     private readonly ConcurrentDictionary<int, Gate> _holds = new();
     private int _warmUps;
     private int _warm;
@@ -385,8 +389,13 @@ internal sealed class FakeEngine(Script script, FakeTimeProvider time) : IWhispe
 }
 
 /// <summary>The fake engine, offering the growing open as well.</summary>
-internal sealed class GrowingFakeEngine(FakeEngine inner) : IWhisperEngine, IGrowingAudioEngine
+internal sealed class GrowingFakeEngine(FakeEngine inner)
+    : IWhisperEngine,
+        IGrowingAudioEngine,
+        IHearingKey
 {
+    public string HearingKey => inner.HearingKey;
+
     public Task<IAnalysisAudio> OpenAsync(
         string wavPath,
         InferencePriority priority = InferencePriority.Normal,
@@ -481,6 +490,21 @@ internal sealed class FakeAnalysisAudio(
         Interlocked.Exchange(ref _disposed, 1);
         return ValueTask.CompletedTask;
     }
+}
+
+/// <summary>An engine that cannot say what it hears with, so nothing it hears may be saved.</summary>
+internal sealed class UnkeyedEngine(IWhisperEngine inner) : IWhisperEngine
+{
+    public Task<IAnalysisAudio> OpenAsync(
+        string wavPath,
+        InferencePriority priority = InferencePriority.Normal,
+        CancellationToken cancellationToken = default
+    ) => inner.OpenAsync(wavPath, priority, cancellationToken);
+
+    public Task WarmUpAsync(CancellationToken cancellationToken = default) =>
+        inner.WarmUpAsync(cancellationToken);
+
+    public ValueTask ReleaseAsync() => inner.ReleaseAsync();
 }
 
 /// <summary>
@@ -603,8 +627,36 @@ internal sealed class Harness : IDisposable
     /// </summary>
     public bool Growing { get; set; }
 
+    /// <summary>Whether the engine says what it hears with, so its windows may be saved.</summary>
+    public bool Keyed { get; set; } = true;
+
     /// <summary>The engine the sessions are given.</summary>
-    public IWhisperEngine SessionEngine => Growing ? new GrowingFakeEngine(Engine) : Engine;
+    public IWhisperEngine SessionEngine =>
+        (Growing, Keyed) switch
+        {
+            (true, _) => new GrowingFakeEngine(Engine),
+            (false, true) => Engine,
+            (false, false) => new UnkeyedEngine(Engine),
+        };
+
+    /// <summary>
+    /// Whether sessions save each window they hear beside the transcripts and
+    /// resume them (W22); off, as before it, unless a test turns it on.
+    /// </summary>
+    public bool SavesWindows { get; set; }
+
+    public string TranscriptRoot => Path.Combine(Root, "transcripts");
+
+    /// <summary>Where saved windows live, under <see cref="TranscriptRoot"/>.</summary>
+    public string WindowsRoot => Path.Combine(TranscriptRoot, WindowStore.FolderName);
+
+    public WindowStore? Windows => SavesWindows ? new WindowStore(TranscriptRoot) : null;
+
+    /// <summary>Every saved window file, any video.</summary>
+    public IReadOnlyList<string> SavedWindowFiles =>
+        Directory.Exists(WindowsRoot)
+            ? [.. Directory.EnumerateFiles(WindowsRoot, "*.json", SearchOption.AllDirectories)]
+            : [];
 
     /// <summary>How sessions pad their Hits; null leaves Watch's default.</summary>
     public CutPadding? CutPadding { get; set; }
@@ -632,7 +684,7 @@ internal sealed class Harness : IDisposable
         new()
         {
             ScratchDirectory = ScratchRoot,
-            TranscriptDirectory = Path.Combine(Root, "transcripts"),
+            TranscriptDirectory = TranscriptRoot,
             BadWordsPath = Path.Combine(Root, "bad_words.txt"),
         };
 
@@ -646,7 +698,8 @@ internal sealed class Harness : IDisposable
             ScratchRoot,
             Time,
             NullLogger.Instance,
-            CutPadding
+            CutPadding,
+            Windows
         );
 
     public WatchSession Session(ITranscriptStore? store = null) => new(Video, Services(store));
@@ -660,7 +713,8 @@ internal sealed class Harness : IDisposable
             BadWords,
             options ?? Options(),
             Time,
-            cutPadding: CutPadding
+            cutPadding: CutPadding,
+            windows: Windows
         );
 
     /// <summary>Start <paramref name="session"/> and wait for it to end.</summary>

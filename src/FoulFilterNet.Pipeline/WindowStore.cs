@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FoulFilterNet.Domain;
 using FoulFilterNet.Transcription;
 
@@ -66,6 +67,45 @@ public sealed class WindowStore
         var key = KeyFor(digest, pass);
         var prefix = $"{digest}_{OffsetTag(pass.OffsetSeconds)}_";
         return new SavedWindows(_root, prefix, prefix + Hash(key)[..16], key, pass.Windows.Count);
+    }
+
+    /// <summary>
+    /// The saved windows of the unshifted pass over <paramref name="digest"/>
+    /// whatever its plan turns out to be, or null without a
+    /// <paramref name="hearingKey"/>. Each window is saved with its bounds and
+    /// resumed into a plan only where that plan holds it exactly
+    /// (<see cref="SavedWindows.LoadAsync(IReadOnlyList{TranscriptionWindow}, CancellationToken)"/>).
+    /// </summary>
+    /// <remarks>
+    /// A Watch Session (W22) hears the first windows against a provisional plan
+    /// from yt-dlp's claimed duration, then swaps in the real plan once the
+    /// whole WAV exists; a later session plans provisionally again. The windows
+    /// the plans share are the same audio heard the same way, so keying them by
+    /// the plan, as <see cref="For"/> does, would throw away the very windows a
+    /// resumed session wants. What a window hears depends only on the file,
+    /// the hearing and its own bounds, which is what this key and the bounds
+    /// check cover between them.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The digest is not letters and digits.</exception>
+    public SavedWindows? ForAnyPlan(string digest, string? hearingKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(digest);
+        if (!digest.All(char.IsAsciiLetterOrDigit))
+        {
+            throw new ArgumentException("A content digest is letters and digits.", nameof(digest));
+        }
+
+        if (hearingKey is null)
+        {
+            return null;
+        }
+
+        var key = string.Create(
+            CultureInfo.InvariantCulture,
+            $"version={Transcript.CurrentVersion};file={digest};offset=0;{hearingKey};plan=per-window"
+        );
+        var prefix = $"{digest}_{OffsetTag(0.0)}_";
+        return new SavedWindows(_root, prefix, prefix + Hash(key)[..16], key, windowCount: null);
     }
 
     /// <summary>
@@ -182,14 +222,16 @@ public sealed class SavedWindows
 
     private readonly string _root;
     private readonly string _passPrefix;
-    private readonly int _windowCount;
+
+    /// <summary>The plan's length when the key names the plan; null when each window carries its bounds.</summary>
+    private readonly int? _windowCount;
 
     internal SavedWindows(
         string root,
         string passPrefix,
         string folderName,
         string key,
-        int windowCount
+        int? windowCount
     )
     {
         _root = root;
@@ -212,8 +254,47 @@ public sealed class SavedWindows
     /// pass's windows (the Rescan's) are left alone - they belong to the same
     /// unfinished job.
     /// </summary>
-    public async Task<IReadOnlyDictionary<int, TranscriptionResult>> LoadAsync(
+    /// <exception cref="InvalidOperationException">
+    /// The windows were saved for any plan, so only a plan can say which fit.
+    /// </exception>
+    public Task<IReadOnlyDictionary<int, TranscriptionResult>> LoadAsync(
         CancellationToken cancellationToken = default
+    )
+    {
+        if (_windowCount is not { } count)
+        {
+            throw new InvalidOperationException(
+                "Windows saved for any plan are loaded against a plan."
+            );
+        }
+
+        return LoadCoreAsync(count, plan: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Every window saved under exactly this key that <paramref name="plan"/>
+    /// holds at the same index with the same bounds and share, by index. A
+    /// window saved without bounds (a file job's, whose key names its plan) is
+    /// matched by index alone. Windows the same pass saved under another key
+    /// are deleted first, as <see cref="LoadAsync(CancellationToken)"/> does.
+    /// </summary>
+    public Task<IReadOnlyDictionary<int, TranscriptionResult>> LoadAsync(
+        IReadOnlyList<TranscriptionWindow> plan,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        return LoadCoreAsync(
+            Math.Min(plan.Count, _windowCount ?? plan.Count),
+            plan,
+            cancellationToken
+        );
+    }
+
+    private async Task<IReadOnlyDictionary<int, TranscriptionResult>> LoadCoreAsync(
+        int windowCount,
+        IReadOnlyList<TranscriptionWindow>? plan,
+        CancellationToken cancellationToken
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -245,7 +326,8 @@ public sealed class SavedWindows
                 saved is { Segments: not null, Words: not null }
                 && string.Equals(saved.Key, Key, StringComparison.Ordinal)
                 && saved.Index >= 0
-                && saved.Index < _windowCount
+                && saved.Index < windowCount
+                && Fits(saved, plan)
             )
             {
                 loaded[saved.Index] = new TranscriptionResult(saved.Segments, saved.Words);
@@ -256,13 +338,62 @@ public sealed class SavedWindows
     }
 
     /// <summary>
+    /// Whether a window read back belongs at its index of <paramref name="plan"/>:
+    /// any window when there is no plan to check against or it was saved
+    /// without bounds (its key names the plan), otherwise only one whose bounds
+    /// and share are the plan's there exactly. Saved and read back as
+    /// round-trip doubles, so exact comparison is the right one.
+    /// </summary>
+    private bool Fits(SavedWindow saved, IReadOnlyList<TranscriptionWindow>? plan)
+    {
+        if (saved.Window is not { } bounds)
+        {
+            return _windowCount is not null;
+        }
+
+        return plan is null || plan[saved.Index] == bounds.ToWindow();
+    }
+
+    /// <summary>
     /// Save what window <paramref name="index"/> heard: written aside, then moved
     /// into place, so a crash mid-write leaves no window rather than half of one.
     /// </summary>
-    public async Task SaveAsync(
+    /// <exception cref="InvalidOperationException">
+    /// The windows are saved for any plan, so each must say its bounds.
+    /// </exception>
+    public Task SaveAsync(
         int index,
         TranscriptionResult heard,
         CancellationToken cancellationToken = default
+    )
+    {
+        if (_windowCount is null)
+        {
+            throw new InvalidOperationException(
+                "A window saved for any plan must be saved with its bounds."
+            );
+        }
+
+        return SaveCoreAsync(index, window: null, heard, cancellationToken);
+    }
+
+    /// <summary>
+    /// Save what window <paramref name="index"/>, planned as
+    /// <paramref name="window"/>, heard, with its bounds, so it is resumed
+    /// only into a plan that holds it exactly.
+    /// </summary>
+    public Task SaveAsync(
+        int index,
+        TranscriptionWindow window,
+        TranscriptionResult heard,
+        CancellationToken cancellationToken = default
+    ) => SaveCoreAsync(index, SavedBounds.Of(window), heard, cancellationToken);
+
+    private async Task SaveCoreAsync(
+        int index,
+        SavedBounds? window,
+        TranscriptionResult heard,
+        CancellationToken cancellationToken
     )
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -291,7 +422,7 @@ public sealed class SavedWindows
                 await JsonSerializer
                     .SerializeAsync(
                         stream,
-                        new SavedWindow(Key, index, heard.Segments, heard.Words),
+                        new SavedWindow(Key, index, heard.Segments, heard.Words, window),
                         SerializerOptions,
                         cancellationToken
                     )
@@ -350,11 +481,26 @@ public sealed class SavedWindows
         }
     }
 
-    /// <summary>One window's file.</summary>
+    /// <summary>One window's file; a file job's has no <paramref name="Window"/>.</summary>
     private sealed record SavedWindow(
         string Key,
         int Index,
         IReadOnlyList<Segment>? Segments,
-        IReadOnlyList<Word>? Words
+        IReadOnlyList<Word>? Words,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            SavedBounds? Window = null
     );
+
+    /// <summary>
+    /// A window's bounds and share as saved. The first share starts at minus
+    /// infinity and the last ends at plus, which JSON numbers cannot say.
+    /// </summary>
+    [JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)]
+    private sealed record SavedBounds(double Start, double End, double KeepFrom, double KeepTo)
+    {
+        public static SavedBounds Of(TranscriptionWindow window) =>
+            new(window.Start, window.End, window.KeepFrom, window.KeepTo);
+
+        public TranscriptionWindow ToWindow() => new(Start, End, KeepFrom, KeepTo);
+    }
 }
