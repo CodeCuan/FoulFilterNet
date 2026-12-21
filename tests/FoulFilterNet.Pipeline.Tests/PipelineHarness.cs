@@ -26,7 +26,7 @@ internal sealed class PipelineHarness : IDisposable
     public const string ReleaseAlignerCall = "release-aligner";
 
     private readonly TempDirectory _root = new();
-    private readonly CancellationTokenSource _cancellation = new();
+    private CancellationTokenSource _cancellation = new();
     private readonly List<JobProgress> _checkpoints = [];
     private readonly List<string> _storeDirectories = [];
     private readonly List<string> _engineCalls = [];
@@ -165,6 +165,12 @@ internal sealed class PipelineHarness : IDisposable
 
     public ITranscriber Transcriber { get; } = Substitute.For<ITranscriber>();
 
+    /// <summary>A real transcriber to run instead of the substitute, for the L02 resume specs.</summary>
+    public ITranscriber? RealTranscriber { get; set; }
+
+    /// <summary>The clock the pipeline times windows by; the system's when null.</summary>
+    public TimeProvider? TimeProvider { get; set; }
+
     public IAligner Aligner { get; } = Substitute.For<IAligner>();
 
     public ISmartCutAdvisor Advisor { get; } = Substitute.For<ISmartCutAdvisor>();
@@ -259,7 +265,7 @@ internal sealed class PipelineHarness : IDisposable
         new(
             Prober,
             AudioPreparer,
-            Transcriber,
+            RealTranscriber ?? Transcriber,
             Aligner,
             Advisor,
             Editor,
@@ -268,7 +274,8 @@ internal sealed class PipelineHarness : IDisposable
                 _storeDirectories.Add(directory);
                 return new TranscriptStore(directory);
             },
-            cutPadding: CutPadding
+            cutPadding: CutPadding,
+            timeProvider: TimeProvider
         );
 
     public JobSummary Run() =>
@@ -287,6 +294,15 @@ internal sealed class PipelineHarness : IDisposable
         }
 
         throw new InvalidOperationException("The job was expected to fail and did not.");
+    }
+
+    /// <summary>A fresh token and no cancel condition, so the same files can be run again.</summary>
+    public void Rearm()
+    {
+        _cancellation.Dispose();
+        _cancellation = new CancellationTokenSource();
+        CancelCondition = null;
+        _checkpoints.Clear();
     }
 
     /// <summary>Cancel before the job starts.</summary>

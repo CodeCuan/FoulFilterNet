@@ -66,6 +66,7 @@ public sealed partial class MediaPipeline : IMediaPipeline
 
     private readonly HitMerger _merger;
     private readonly HitReconciler _reconciler;
+    private readonly TimeProvider _clock;
 
     public MediaPipeline(
         IMediaProber prober,
@@ -77,7 +78,8 @@ public sealed partial class MediaPipeline : IMediaPipeline
         TranscriptStoreFactory transcriptStores,
         SmartCutOptions? smartCutOptions = null,
         ILogger<MediaPipeline>? logger = null,
-        CutPadding? cutPadding = null
+        CutPadding? cutPadding = null,
+        TimeProvider? timeProvider = null
     )
     {
         ArgumentNullException.ThrowIfNull(prober);
@@ -101,6 +103,7 @@ public sealed partial class MediaPipeline : IMediaPipeline
         _padding = cutPadding ?? CutPadding.Default;
         _merger = new HitMerger(_padding);
         _reconciler = new HitReconciler(_padding);
+        _clock = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>How this pipeline pads its Hits: priority words wider.</summary>
@@ -214,6 +217,12 @@ public sealed partial class MediaPipeline : IMediaPipeline
         // resumed, which the Python got wrong by reporting the lookup instead.
         var cached = request.Rescan ? null : await store.FindAsync(digest, cancellationToken);
 
+        // Saved windows are what make a long job resumable when it is stopped
+        // before its transcript exists (L02). They are resumed by a Rescan as
+        // well: they exist only while a transcript is unfinished, and a Rescan
+        // asks not to reuse a finished one.
+        var windows = new WindowStore(request.TranscriptDirectory);
+
         IReadOnlyList<Segment> segments;
         IReadOnlyList<Word> words;
 
@@ -234,7 +243,21 @@ public sealed partial class MediaPipeline : IMediaPipeline
         else
         {
             Checkpoint(progress, "transcribing", 5, "GPU transcription started", cancellationToken);
-            var heard = await _transcriber.TranscribeAsync(analysisSource, cancellationToken);
+            var heard = await TranscribePassAsync(
+                analysisSource,
+                0.0,
+                Journal(
+                    windows,
+                    digest,
+                    5,
+                    40,
+                    string.Empty,
+                    request.Rescan ? 1 : 0,
+                    progress,
+                    cancellationToken
+                ),
+                cancellationToken
+            );
             segments = heard.Segments;
             words = heard.Words;
 
@@ -256,9 +279,10 @@ public sealed partial class MediaPipeline : IMediaPipeline
                     cancellationToken
                 );
 
-                var shifted = await _transcriber.TranscribeShiftedAsync(
+                var shifted = await TranscribePassAsync(
                     analysisSource,
                     RescanPass.DefaultOffsetSeconds,
+                    Journal(windows, digest, 42, 49, "Rescan", 0, progress, cancellationToken),
                     cancellationToken
                 );
 
@@ -298,6 +322,10 @@ public sealed partial class MediaPipeline : IMediaPipeline
             cancellationToken
         );
 
+        // Only now: until the transcript is on disk, the windows are the only
+        // record of the hours spent hearing them.
+        windows.Clear(digest);
+
         var hits = Reconcile(candidates, words, badWords);
 
         if (_smartCut.IsEnabled && words.Count > 0 && hits.Count > 0)
@@ -329,6 +357,59 @@ public sealed partial class MediaPipeline : IMediaPipeline
         Checkpoint(progress, "completed", 100, "Finished", cancellationToken);
         return new JobSummary(hits, words.Count, cached is not null, request.Rescan);
     }
+
+    /// <summary>
+    /// One transcription pass: through a journal that saves and resumes windows
+    /// and reports each one when the transcriber keeps one, the plain call
+    /// otherwise.
+    /// </summary>
+    private Task<TranscriptionResult> TranscribePassAsync(
+        string audioPath,
+        double offsetSeconds,
+        IWindowJournal journal,
+        CancellationToken cancellationToken
+    ) =>
+        _transcriber switch
+        {
+            IJournaledTranscriber journaled => journaled.TranscribeAsync(
+                audioPath,
+                offsetSeconds,
+                journal,
+                cancellationToken
+            ),
+            _ when offsetSeconds == 0.0 => _transcriber.TranscribeAsync(
+                audioPath,
+                cancellationToken
+            ),
+            _ => _transcriber.TranscribeShiftedAsync(audioPath, offsetSeconds, cancellationToken),
+        };
+
+    /// <summary>
+    /// The journal for one pass, reporting inside its band: 5-40 for the first
+    /// pass, whose checkpoints either side are the stage table's, and 42-49
+    /// for the Rescan's, between its own 42 checkpoint and matching at 50.
+    /// </summary>
+    private PipelineJournal Journal(
+        WindowStore windows,
+        string digest,
+        int from,
+        int to,
+        string label,
+        int passesAfter,
+        IProgress<JobProgress>? progress,
+        CancellationToken cancellationToken
+    ) =>
+        new(
+            windows,
+            digest,
+            from,
+            to,
+            label,
+            passesAfter,
+            (percent, detail) =>
+                Checkpoint(progress, "transcribing", percent, detail, cancellationToken),
+            _clock
+        );
 
     /// <summary>
     /// Confirm the Hits: exact times where alignment recovered the word, the

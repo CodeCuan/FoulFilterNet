@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using FoulFilterNet.Domain;
 using Microsoft.Extensions.Logging;
 using Whisper.net;
@@ -31,7 +34,11 @@ namespace FoulFilterNet.Transcription;
 /// a singleton in every composition root, which is what makes the lane shared.
 /// </para>
 /// </remarks>
-public sealed partial class WhisperNetEngine : IWhisperEngine, IGrowingAudioEngine, IDisposable
+public sealed partial class WhisperNetEngine
+    : IWhisperEngine,
+        IGrowingAudioEngine,
+        IHearingKey,
+        IDisposable
 {
     private readonly TranscriptionOptions _options;
     private readonly WhisperModelSource _models;
@@ -81,6 +88,45 @@ public sealed partial class WhisperNetEngine : IWhisperEngine, IGrowingAudioEngi
         // Configuration, validated here rather than at the first window: a
         // nonsense sub-window layout is a startup failure, not a job failure.
         _subWindows = PriorityTuning.ForOptions(options).SubWindows;
+        HearingKey = HearingKeyFor(options, _priorityWords.Words, _subWindows);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// The model as configured, the language (blank: detected), and, with the
+    /// Priority Word Pass on, its sub-window length and step and a hash of its
+    /// prompt, which is the whole word list. That is everything a window's
+    /// hearing depends on that can change without a build. Padding and the
+    /// minimum cut shape the cuts, not the hearing, so they are left out; so
+    /// are the device and the weights' folder. What a build changes is
+    /// <see cref="Transcript.CurrentVersion"/>'s to say.
+    /// </para>
+    /// </remarks>
+    public string HearingKey { get; }
+
+    private static string HearingKeyFor(
+        TranscriptionOptions options,
+        PriorityWordList words,
+        PrioritySubWindows subWindows
+    )
+    {
+        var key = string.Create(
+            CultureInfo.InvariantCulture,
+            $"model={options.Model};language={options.Language ?? string.Empty}"
+        );
+        if (words.IsEmpty)
+        {
+            return key + ";priority=off";
+        }
+
+        var prompt = Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(words.Prompt))
+        );
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{key};priority=on;sub={subWindows.LengthSeconds:R}/{subWindows.StepSeconds:R};words={prompt}"
+        );
     }
 
     /// <summary>

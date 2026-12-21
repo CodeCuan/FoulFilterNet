@@ -24,7 +24,7 @@ namespace FoulFilterNet.Transcription;
 /// satisfy by itself.
 /// </para>
 /// </remarks>
-public sealed class ReleasePolicyTranscriber : ITranscriber
+public sealed class ReleasePolicyTranscriber : ITranscriber, IJournaledTranscriber
 {
     private readonly ITranscriber _engine;
     private readonly bool _unloadAfterJob;
@@ -50,6 +50,29 @@ public sealed class ReleasePolicyTranscriber : ITranscriber
         double offsetSeconds,
         CancellationToken cancellationToken = default
     ) => _engine.TranscribeShiftedAsync(audioPath, offsetSeconds, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A wrapped transcriber that keeps no journal is asked the plain way, so
+    /// nothing is saved and nothing resumes, exactly as before L02.
+    /// </remarks>
+    public Task<TranscriptionResult> TranscribeAsync(
+        string audioPath,
+        double offsetSeconds,
+        IWindowJournal journal,
+        CancellationToken cancellationToken = default
+    ) =>
+        _engine switch
+        {
+            IJournaledTranscriber journaled => journaled.TranscribeAsync(
+                audioPath,
+                offsetSeconds,
+                journal,
+                cancellationToken
+            ),
+            _ when offsetSeconds == 0.0 => _engine.TranscribeAsync(audioPath, cancellationToken),
+            _ => _engine.TranscribeShiftedAsync(audioPath, offsetSeconds, cancellationToken),
+        };
 
     /// <inheritdoc />
     /// <remarks>

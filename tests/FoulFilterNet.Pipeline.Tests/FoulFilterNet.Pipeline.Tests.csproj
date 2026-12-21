@@ -1,5 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <!-- FakeTimeProvider times the windows a long job's estimate is made from. -->
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/FoulFilterNet.Pipeline/FoulFilterNet.Pipeline.csproj" />
   </ItemGroup>
 </Project>

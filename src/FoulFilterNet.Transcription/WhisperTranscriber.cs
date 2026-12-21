@@ -24,7 +24,7 @@ namespace FoulFilterNet.Transcription;
 /// and its words together.
 /// </para>
 /// </remarks>
-public sealed class WhisperTranscriber : ITranscriber
+public sealed class WhisperTranscriber : ITranscriber, IJournaledTranscriber
 {
     private readonly IWhisperEngine _engine;
     private readonly IAudioPreparer _audio;
@@ -54,6 +54,90 @@ public sealed class WhisperTranscriber : ITranscriber
             await HearAsync(audioPath, offsetSeconds, cancellationToken).ConfigureAwait(false),
             offsetSeconds
         );
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The windows the journal hands back are stitched exactly as heard ones
+    /// are, so a resumed transcript is the transcript an uninterrupted run
+    /// gives. They are saved on the padded timeline the engine heard, and only
+    /// the stitched whole is rebased, as <see cref="TranscribeShiftedAsync"/>
+    /// rebases it.
+    /// </remarks>
+    public async Task<TranscriptionResult> TranscribeAsync(
+        string audioPath,
+        double offsetSeconds,
+        IWindowJournal journal,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(audioPath);
+        ArgumentNullException.ThrowIfNull(journal);
+
+        var analysis = await _audio
+            .PadStartAsync(audioPath, offsetSeconds, cancellationToken)
+            .ConfigureAwait(false);
+        TranscriptionResult stitched;
+        try
+        {
+            stitched = await HearJournaledAsync(analysis, offsetSeconds, journal, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            TryDelete(analysis);
+        }
+
+        return offsetSeconds == 0.0 ? stitched : RescanPass.Shift(stitched, offsetSeconds);
+    }
+
+    /// <summary>
+    /// Every window in order, as <see cref="WhisperEngineExtensions.TranscribeWavAsync"/>
+    /// hears them, except the ones the journal already holds.
+    /// </summary>
+    private async Task<TranscriptionResult> HearJournaledAsync(
+        string analysis,
+        double offsetSeconds,
+        IWindowJournal journal,
+        CancellationToken cancellationToken
+    )
+    {
+        var audio = await _engine
+            .OpenAsync(analysis, InferencePriority.Normal, cancellationToken)
+            .ConfigureAwait(false);
+        await using (audio.ConfigureAwait(false))
+        {
+            var saved = await journal
+                .BeginAsync(
+                    new WindowPass(
+                        (_engine as IHearingKey)?.HearingKey,
+                        offsetSeconds,
+                        audio.DurationSeconds,
+                        audio.Windows
+                    ),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            var heard = new List<(TranscriptionWindow, TranscriptionResult)>(audio.Windows.Count);
+            for (var index = 0; index < audio.Windows.Count; index++)
+            {
+                if (!saved.TryGetValue(index, out var result))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    result = await audio
+                        .TranscribeWindowAsync(index, cancellationToken)
+                        .ConfigureAwait(false);
+                    await journal
+                        .RecordAsync(index, result, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                heard.Add((audio.Windows[index], result));
+            }
+
+            return TranscriptionWindows.Stitch(heard);
+        }
+    }
 
     /// <inheritdoc />
     /// <remarks>
