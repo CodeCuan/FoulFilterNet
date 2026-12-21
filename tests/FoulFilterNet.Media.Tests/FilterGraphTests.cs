@@ -73,6 +73,73 @@ public class WhenBuildingTheSilenceFilter
             .Silence([.. Enumerable.Range(0, 2000).Select(i => HitFactory.Hit(i, i + 0.5))])
             .Split("volume=")
             .Length.ShouldBe(2);
+
+    [Fact]
+    public void GroupsFourHitsAsABalancedSum() =>
+        FilterGraph
+            .Silence(
+                HitFactory.Hits(
+                    HitFactory.Hit(1.0, 2.0),
+                    HitFactory.Hit(3.0, 4.0),
+                    HitFactory.Hit(5.0, 6.0),
+                    HitFactory.Hit(7.0, 8.0)
+                )
+            )
+            .ShouldBe(
+                "volume='if((between(t,1.0,2.0)+between(t,3.0,4.0))+(between(t,5.0,6.0)+between(t,7.0,8.0)),0,1)':eval=frame"
+            );
+
+    [Fact]
+    public void GroupsAnOddHitOutWithoutParenthesesOfItsOwn() =>
+        FilterGraph
+            .Silence(
+                HitFactory.Hits(
+                    HitFactory.Hit(1.0, 2.0),
+                    HitFactory.Hit(3.0, 4.0),
+                    HitFactory.Hit(5.0, 6.0)
+                )
+            )
+            .ShouldBe(
+                "volume='if(between(t,1.0,2.0)+(between(t,3.0,4.0)+between(t,5.0,6.0)),0,1)':eval=frame"
+            );
+
+    // FFmpeg 9.1 refuses a flat sum of 100 or more terms ("Error when evaluating
+    // the volume expression"; 99 renders), and 7.1.1 took 2,000. The sum is
+    // grouped as a balanced tree so its nesting grows with log2 of the Hits.
+    [Fact]
+    public void NestsTwoThousandHitsNoDeeperThanTwelveParentheses() =>
+        MaximumDepth(
+                FilterGraph.Silence([
+                    .. Enumerable.Range(0, 2000).Select(i => HitFactory.Hit(i, i + 0.5)),
+                ])
+            )
+            .ShouldBeLessThanOrEqualTo(12 + 2);
+
+    [Fact]
+    public void KeepsEveryOneOfTwoThousandHits() =>
+        FilterGraph
+            .Silence([.. Enumerable.Range(0, 2000).Select(i => HitFactory.Hit(i, i + 0.5))])
+            .Split("between(")
+            .Length.ShouldBe(2001);
+
+    /// <summary>Deepest parenthesis nesting, counting <c>if(</c> and each <c>between(</c>.</summary>
+    private static int MaximumDepth(string graph)
+    {
+        var depth = 0;
+        var deepest = 0;
+        foreach (var character in graph)
+        {
+            depth += character switch
+            {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            deepest = Math.Max(deepest, depth);
+        }
+
+        return deepest;
+    }
 }
 
 public class WhenBuildingTheBleepFilter

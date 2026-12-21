@@ -23,7 +23,9 @@ The domain vocabulary is in [CONTEXT.md](CONTEXT.md).
 ## Prerequisites
 
 - **.NET SDK 10.0.400** or a later 10.0 feature band (see [`global.json`](global.json)).
-- **FFmpeg** with `ffmpeg` and `ffprobe` on `PATH`.
+- **FFmpeg** with `ffmpeg` and `ffprobe` on `PATH`. Developed and tested on
+  9.1; 6.1 and later work (the editor picks how to hand FFmpeg its filtergraph
+  script from `ffmpeg -version`).
 - **An NVIDIA GPU with the CUDA 13 runtime** for GPU speed. Whisper.net's CUDA
   build is compiled against CUDA 13, so it needs a driver that supports 13.x
   (580 or newer) and the CUDA runtime libraries installed on the host. Without
@@ -239,8 +241,9 @@ and the yt-dlp and Deno paths; any other configuration key can be added under
 
 The image is `nvidia/cuda:13.0.3-runtime-ubuntu24.04` (Whisper.net's CUDA
 library is built with CUDA 13.0 and needs `libcudart.so.13` and
-`libcublas.so.13`) with the .NET 10 ASP.NET runtime, Ubuntu's FFmpeg, and the
-latest yt-dlp and Deno at build time. **Updating yt-dlp is a rebuild**:
+`libcublas.so.13`) with the .NET 10 ASP.NET runtime, BtbN's static FFmpeg build
+of the `FFMPEG_BRANCH` release (9.1, checked against the release's checksums),
+and the latest yt-dlp and Deno at build time. **Updating yt-dlp is a rebuild**:
 `docker compose build --no-cache`, then `docker compose up -d` to replace the
 container.
 

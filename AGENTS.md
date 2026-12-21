@@ -95,8 +95,11 @@ Current scores on this machine, to be matched or beaten: crosstalk **29/33
 detected, 26/33 covered, 0 false positives, 40.328 s censored** (X06 traded
 one covered edge case for narrower F-word cuts; 27/33 is what the old 0.8 s
 minimum bought); original
-**10/11 detected, 10/11 covered, 10.583 s censored** (the one flagged word is a
-deliberately planted innocent). `--transcripts <dir>` reuses transcripts, which
+**11/11 detected, 11/11 covered, 2 false positives (1 expected), 11.383 s
+censored**. The expected one is a deliberately planted innocent. The other is
+a "damn" heard in `audiobook.m4b`, which has no plant: it appeared before L02
+(on `a8445b8` too) and the user accepted it on 2026-12-21. The same scores on
+FFmpeg 7.1.1 and 9.1. `--transcripts <dir>` reuses transcripts, which
 is what makes tuning runs quick; a fresh `--work` always re-transcribes.
 
 Fixtures are generated, not recorded: `tests/fixtures/generate-fixtures.ps1` and

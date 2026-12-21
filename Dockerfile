@@ -54,12 +54,30 @@ FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS runtime
 COPY --from=mcr.microsoft.com/dotnet/aspnet:10.0-noble /usr/share/dotnet /usr/share/dotnet
 RUN ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet
 
-# ffmpeg/ffprobe from Ubuntu. libgomp1 for the CPU backend whisper.cpp also
-# loads. curl and unzip fetch the two tools below, and curl stays for the
-# health check. InvariantGlobalization is on, so no ICU.
+# libgomp1 for the CPU backend whisper.cpp also loads. curl, unzip and xz-utils
+# fetch the tools below, and curl stays for the health check.
+# InvariantGlobalization is on, so no ICU.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl unzip ffmpeg libgomp1 \
+ && apt-get install -y --no-install-recommends ca-certificates curl unzip xz-utils libgomp1 \
  && rm -rf /var/lib/apt/lists/*
+
+# ffmpeg/ffprobe: BtbN's static GPL build of the newest release branch, checked
+# against that release's checksums. Not Ubuntu's: noble is stuck on 6.1.1, two
+# majors behind the host, and the two disagree on how a filtergraph script is
+# spelled (L03, FilterScript.OptionFor). Bump FFMPEG_BRANCH for a new release;
+# `docker compose build --no-cache` picks up the branch's latest fixes.
+ARG FFMPEG_BRANCH=9.1
+RUN set -eu \
+ && base="https://github.com/BtbN/FFmpeg-Builds/releases/latest/download" \
+ && name="ffmpeg-n${FFMPEG_BRANCH}-latest-linux64-gpl-${FFMPEG_BRANCH}" \
+ && cd /tmp \
+ && curl -fsSL -o "$name.tar.xz" "$base/$name.tar.xz" \
+ && curl -fsSL -o checksums.sha256 "$base/checksums.sha256" \
+ && grep " $name.tar.xz\$" checksums.sha256 | sha256sum -c - \
+ && tar -xJf "$name.tar.xz" \
+ && install -m 755 "$name/bin/ffmpeg" "$name/bin/ffprobe" /usr/local/bin/ \
+ && rm -rf "$name" "$name.tar.xz" checksums.sha256 \
+ && ffmpeg -version | head -n 1 && ffprobe -version | head -n 1
 
 # yt-dlp and Deno (the JavaScript runtime yt-dlp needs for YouTube), the latest
 # releases at build time. YouTube breaks old yt-dlp builds often: updating it

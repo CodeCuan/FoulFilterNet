@@ -50,12 +50,31 @@ public static class FilterGraph
     {
         RequireHits(hits);
 
-        var muted = string.Join(
-            '+',
-            hits.Select(hit => $"between(t,{Times.ToRepr(hit.Start)},{Times.ToRepr(hit.End)})")
-        );
-        return $"volume='if({muted},0,1)':eval=frame";
+        var terms = hits.Select(hit =>
+                $"between(t,{Times.ToRepr(hit.Start)},{Times.ToRepr(hit.End)})"
+            )
+            .ToList();
+        return $"volume='if({BalancedSum(terms, 0, terms.Count)},0,1)':eval=frame";
     }
+
+    /// <summary>
+    /// <c>a+b+c+…</c> grouped as a balanced tree: <c>(a+b)+(c+d)</c>. FFmpeg 9.1
+    /// refuses a flat sum of 100 or more terms (99 renders; 7.1.1 took 2,000),
+    /// so the nesting has to grow with log2 of the Hits, not with the Hits.
+    /// </summary>
+    private static string BalancedSum(List<string> terms, int start, int count)
+    {
+        if (count == 1)
+        {
+            return terms[start];
+        }
+
+        var left = count / 2;
+        return $"{Group(terms, start, left)}+{Group(terms, start + left, count - left)}";
+    }
+
+    private static string Group(List<string> terms, int start, int count) =>
+        count == 1 ? terms[start] : $"({BalancedSum(terms, start, count)})";
 
     /// <summary>
     /// Mute each hit window and mix a delayed 1 kHz tone over it. Everything is
