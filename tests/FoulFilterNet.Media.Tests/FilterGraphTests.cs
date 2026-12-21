@@ -14,6 +14,12 @@ internal static class HitFactory
     public static IReadOnlyList<Hit> Hits(params Hit[] hits) => hits;
 }
 
+/// <summary>
+/// L03: one <c>volume</c> filter however many Hits, where the Python chained one
+/// per Hit (each running over the whole file, and costing the command line ~55
+/// characters a Hit). The user gave up mute's character-for-character parity
+/// for it on 2026-12-21; bleep keeps the Python's chain.
+/// </summary>
 public class WhenBuildingTheSilenceFilter
 {
     private readonly string _graph;
@@ -29,26 +35,44 @@ public class WhenBuildingTheSilenceFilter
     }
 
     [Fact]
-    public void ChainsOneVolumeGatePerHit() =>
-        _graph.ShouldBe(
-            "volume=enable='between(t,1.0,2.0)':volume=0,"
-                + "volume=enable='between(t,4.0,5.0)':volume=0"
-        );
+    public void MutesEveryHitFromOneVolumeExpression() =>
+        _graph.ShouldBe("volume='if(between(t,1.0,2.0)+between(t,4.0,5.0),0,1)':eval=frame");
 
     [Fact]
-    public void JoinsTheGatesWithCommas() => _graph.Split(",volume=").Length.ShouldBe(2);
+    public void UsesOneFilterHoweverManyHitsThereAre() =>
+        _graph.Split("volume=").Length.ShouldBe(2);
+
+    [Fact]
+    public void ReevaluatesTheVolumeForEveryFrame() => _graph.ShouldEndWith(":eval=frame");
+
+    [Fact]
+    public void QuotesTheExpressionSoItsCommasDoNotSplitTheGraph() =>
+        _graph.ShouldStartWith("volume='if(");
 
     [Fact]
     public void RendersAWholeSecondWithItsDecimalPointAsPythonDoes() =>
         FilterGraph
             .Silence(HitFactory.Hits(HitFactory.Hit(3.0, 6.0)))
-            .ShouldBe("volume=enable='between(t,3.0,6.0)':volume=0");
+            .ShouldBe("volume='if(between(t,3.0,6.0),0,1)':eval=frame");
 
     [Fact]
     public void RendersAFractionWithoutPaddingIt() =>
         FilterGraph
             .Silence(HitFactory.Hits(HitFactory.Hit(0.15, 2.7)))
-            .ShouldBe("volume=enable='between(t,0.15,2.7)':volume=0");
+            .ShouldBe("volume='if(between(t,0.15,2.7),0,1)':eval=frame");
+
+    [Fact]
+    public void IsReadByTheFilesAudioStreamOnceLabelled() =>
+        FilterGraph
+            .LabelSilence(FilterGraph.Silence(HitFactory.Hits(HitFactory.Hit(3.0, 6.0))))
+            .ShouldBe("[0:a]volume='if(between(t,3.0,6.0),0,1)':eval=frame[aout]");
+
+    [Fact]
+    public void StaysOneFilterForTwoThousandHits() =>
+        FilterGraph
+            .Silence([.. Enumerable.Range(0, 2000).Select(i => HitFactory.Hit(i, i + 0.5))])
+            .Split("volume=")
+            .Length.ShouldBe(2);
 }
 
 public class WhenBuildingTheBleepFilter

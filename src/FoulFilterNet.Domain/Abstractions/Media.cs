@@ -66,6 +66,34 @@ public interface IMediaEditor
         string outputPath,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// <see cref="CensorAudioAsync(string, IReadOnlyList{Hit}, CensorMethod, string, CancellationToken)"/>,
+    /// writing whatever the render needs on the way (the filtergraph script) into
+    /// <paramref name="scratchDirectory"/>, the job's own, so nothing is left in
+    /// a shared folder. An editor with nothing to write ignores it.
+    /// </summary>
+    Task CensorAudioAsync(
+        string inputPath,
+        IReadOnlyList<Hit> hits,
+        CensorMethod method,
+        string outputPath,
+        string scratchDirectory,
+        CancellationToken cancellationToken = default
+    ) => CensorAudioAsync(inputPath, hits, method, outputPath, cancellationToken);
+
+    /// <summary>
+    /// <see cref="CensorVideoAsync(string, IReadOnlyList{Hit}, CensorMethod, string, CancellationToken)"/>,
+    /// with the job's scratch directory for the render's temporary files.
+    /// </summary>
+    Task CensorVideoAsync(
+        string inputPath,
+        IReadOnlyList<Hit> hits,
+        CensorMethod method,
+        string outputPath,
+        string scratchDirectory,
+        CancellationToken cancellationToken = default
+    ) => CensorVideoAsync(inputPath, hits, method, outputPath, cancellationToken);
 }
 
 /// <summary>

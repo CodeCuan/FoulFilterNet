@@ -8,7 +8,9 @@ namespace FoulFilterNet.Media;
 /// Builds the three FFmpeg filtergraphs that render a <see cref="CensorMethod"/>.
 /// Pure string construction: no process is started here and nothing touches the
 /// filesystem, which is what lets the graphs be asserted character-for-character
-/// against the Python implementation these were ported from.
+/// against the Python implementation these were ported from. Bleep and remove
+/// still are; silence left it on 2026-12-21 (L03), with the user's yes, for one
+/// filter where the Python chained one per Hit.
 /// </summary>
 /// <remarks>
 /// Every timestamp is rendered through <see cref="Times"/>. <see cref="Silence"/>
@@ -33,13 +35,26 @@ public static class FilterGraph
     private const double TailEpsilon = 0.001;
 
     /// <summary>
-    /// Zero the volume over every hit window, comma-joined. The graph is
-    /// unlabelled: callers wrap it as <c>[0:a]…[aout]</c>.
+    /// Zero the volume over every hit window with one <c>volume</c> filter whose
+    /// expression is 0 inside any Hit and 1 outside. The graph is unlabelled:
+    /// callers wrap it as <c>[0:a]…[aout]</c>.
     /// </summary>
+    /// <remarks>
+    /// The Python chained a <c>volume=enable=…:volume=0</c> per Hit, so every Hit
+    /// added a filter that ran over the whole file. With <c>eval=frame</c> the
+    /// expression is evaluated once per frame at the frame's start, which is when
+    /// the chain's <c>enable</c> was evaluated too: rendered side by side on the
+    /// real FFmpeg the two are identical to the sample (L03's row in STATUS.md).
+    /// </remarks>
     public static string Silence(IReadOnlyList<Hit> hits)
     {
         RequireHits(hits);
-        return VolumeChain(hits);
+
+        var muted = string.Join(
+            '+',
+            hits.Select(hit => $"between(t,{Times.ToRepr(hit.Start)},{Times.ToRepr(hit.End)})")
+        );
+        return $"volume='if({muted},0,1)':eval=frame";
     }
 
     /// <summary>
@@ -157,6 +172,7 @@ public static class FilterGraph
     public static string LabelSilence(string silenceChain) =>
         $"[0:a]{silenceChain}{SilenceOutputLabel}";
 
+    /// <summary>Bleep's muted base: the Python's chain, one gate per Hit.</summary>
     private static string VolumeChain(IReadOnlyList<Hit> hits) =>
         string.Join(
             ',',

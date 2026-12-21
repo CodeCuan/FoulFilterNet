@@ -69,6 +69,20 @@ public sealed class WhenCensoringAnAudioFileEndToEnd : IDisposable
                 Arg.Any<IReadOnlyList<Hit>>(),
                 CensorMethod.Silence,
                 _harness.OutputPath,
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>()
+            );
+
+    [Fact]
+    public async Task GivesTheEditorTheJobsScratchDirectoryForItsFilterScript() =>
+        await _harness
+            .Editor.Received(1)
+            .CensorAudioAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<Hit>>(),
+                Arg.Any<CensorMethod>(),
+                Arg.Any<string>(),
+                _harness.ScratchDirectory,
                 Arg.Any<CancellationToken>()
             );
 
@@ -281,6 +295,7 @@ public sealed class WhenTheJobIsAVideo : IDisposable
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
                 _harness.OutputPath,
+                Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );
 
@@ -292,6 +307,7 @@ public sealed class WhenTheJobIsAVideo : IDisposable
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
+                Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );
@@ -324,6 +340,7 @@ public sealed class WhenAskedToRemoveProfanityFromAVideo : IDisposable
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyList<Hit>>(),
                 CensorMethod.Silence,
+                Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );
@@ -602,6 +619,7 @@ public sealed class WhenNothingInTheTranscriptIsOnTheBadWordsList : IDisposable
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
                 Arg.Any<string>(),
+                Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );
 
@@ -750,6 +768,7 @@ public sealed class WhenTheJobNamesNoOutputPath : IDisposable
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
                 _expected,
+                Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );
 
@@ -784,6 +803,7 @@ public sealed class WhenNoRenderWasRequested : IDisposable
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
+                Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );
@@ -938,6 +958,7 @@ public sealed class WhenTheJobIsCancelledAfterAlignment : IDisposable
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
                 Arg.Any<string>(),
+                Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );
 
@@ -993,6 +1014,7 @@ public sealed class WhenTheJobIsCancelledMidRefinement : IDisposable
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
+                Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );
@@ -1088,6 +1110,7 @@ public sealed class WhenAJobFindsAPriorityWord : IDisposable
                 Arg.Any<string>(),
                 Arg.Is<IReadOnlyList<Hit>>(hits => hits.Count == 2 && hits[1].End == 4.9),
                 Arg.Any<CensorMethod>(),
+                Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             );

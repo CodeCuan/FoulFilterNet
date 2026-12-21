@@ -590,6 +590,7 @@ public sealed partial class MediaPipeline : IMediaPipeline
                 hits,
                 ForVideo(request.CensorMethod),
                 outputPath,
+                request.ScratchDirectory,
                 cancellationToken
             );
         }
@@ -600,6 +601,7 @@ public sealed partial class MediaPipeline : IMediaPipeline
                 hits,
                 request.CensorMethod,
                 outputPath,
+                request.ScratchDirectory,
                 cancellationToken
             );
         }

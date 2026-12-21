@@ -18,6 +18,11 @@ namespace FoulFilterNet.Media;
 /// is gone; only <see cref="CensorMethod.Remove"/> still needs a duration, to
 /// decide whether a trailing span is worth keeping.
 /// </para>
+/// <para>
+/// Another (L03): the graph goes to FFmpeg as a script file in the job's scratch
+/// directory, not as an argument, because Windows refuses a command line over
+/// 32,767 characters. The file is deleted whatever the render's outcome.
+/// </para>
 /// </remarks>
 public sealed class MediaEditor : IMediaEditor
 {
@@ -31,8 +36,17 @@ public sealed class MediaEditor : IMediaEditor
     /// </summary>
     private const string BleepTrackSuffix = ".bleep_track.m4a";
 
+    /// <summary>Asked once, to learn which spelling of the script option this FFmpeg takes.</summary>
+    private static readonly string[] VersionQuery = ["-version"];
+
     private readonly IFFmpegRunner _runner;
     private readonly IMediaProber _prober;
+
+    /// <summary>
+    /// The script option this FFmpeg accepts, learnt on the first render. Two
+    /// renders racing to learn it ask twice and agree, so no lock.
+    /// </summary>
+    private string? _scriptOption;
 
     public MediaEditor(IFFmpegRunner runner, IMediaProber prober)
     {
@@ -66,14 +80,48 @@ public sealed class MediaEditor : IMediaEditor
     public static string ResolveOutputPath(string inputPath, string? outputPath) =>
         string.IsNullOrWhiteSpace(outputPath) ? DefaultOutputPath(inputPath) : outputPath;
 
-    public async Task CensorAudioAsync(
+    public Task CensorAudioAsync(
         string inputPath,
         IReadOnlyList<Hit> hits,
         CensorMethod method,
         string outputPath,
         CancellationToken cancellationToken = default
+    ) =>
+        CensorAudioAsync(
+            inputPath,
+            hits,
+            method,
+            outputPath,
+            Path.GetTempPath(),
+            cancellationToken
+        );
+
+    public Task CensorVideoAsync(
+        string inputPath,
+        IReadOnlyList<Hit> hits,
+        CensorMethod method,
+        string outputPath,
+        CancellationToken cancellationToken = default
+    ) =>
+        CensorVideoAsync(
+            inputPath,
+            hits,
+            method,
+            outputPath,
+            Path.GetTempPath(),
+            cancellationToken
+        );
+
+    public async Task CensorAudioAsync(
+        string inputPath,
+        IReadOnlyList<Hit> hits,
+        CensorMethod method,
+        string outputPath,
+        string scratchDirectory,
+        CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scratchDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
         ArgumentNullException.ThrowIfNull(hits);
 
@@ -94,8 +142,10 @@ public sealed class MediaEditor : IMediaEditor
                 ? FilterGraph.SilenceOutputLabel
                 : FilterGraph.OutputLabel;
 
-        await RunAsync(
-                ["-i", inputPath, "-filter_complex", graph, "-map", label, destination],
+        await RunWithScriptAsync(
+                graph,
+                scratchDirectory,
+                script => ["-i", inputPath, .. script, "-map", label, destination],
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -106,9 +156,11 @@ public sealed class MediaEditor : IMediaEditor
         IReadOnlyList<Hit> hits,
         CensorMethod method,
         string outputPath,
+        string scratchDirectory,
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scratchDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
         ArgumentNullException.ThrowIfNull(hits);
 
@@ -116,26 +168,29 @@ public sealed class MediaEditor : IMediaEditor
 
         if (method is CensorMethod.Bleep)
         {
-            await BleepAsync(inputPath, hits, destination, cancellationToken).ConfigureAwait(false);
+            await BleepAsync(inputPath, hits, destination, scratchDirectory, cancellationToken)
+                .ConfigureAwait(false);
             return;
         }
 
         // Remove falls back to Silence here (ADR-0004): cutting the audio would
         // slide it out of step with a picture that is being copied verbatim.
-        await RunAsync(
-                [
-                    "-i",
-                    inputPath,
-                    "-filter_complex",
-                    FilterGraph.LabelSilence(FilterGraph.Silence(hits)),
-                    "-map",
-                    "0:v",
-                    "-map",
-                    FilterGraph.SilenceOutputLabel,
-                    "-c:v",
-                    "copy",
-                    destination,
-                ],
+        await RunWithScriptAsync(
+                FilterGraph.LabelSilence(FilterGraph.Silence(hits)),
+                scratchDirectory,
+                script =>
+                    [
+                        "-i",
+                        inputPath,
+                        .. script,
+                        "-map",
+                        "0:v",
+                        "-map",
+                        FilterGraph.SilenceOutputLabel,
+                        "-c:v",
+                        "copy",
+                        destination,
+                    ],
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -150,6 +205,7 @@ public sealed class MediaEditor : IMediaEditor
         string inputPath,
         IReadOnlyList<Hit> hits,
         string destination,
+        string scratchDirectory,
         CancellationToken cancellationToken
     )
     {
@@ -157,17 +213,11 @@ public sealed class MediaEditor : IMediaEditor
 
         try
         {
-            await RunAsync(
-                    [
-                        "-i",
-                        inputPath,
-                        "-vn",
-                        "-filter_complex",
-                        FilterGraph.Bleep(hits),
-                        "-map",
-                        FilterGraph.OutputLabel,
-                        track,
-                    ],
+            await RunWithScriptAsync(
+                    FilterGraph.Bleep(hits),
+                    scratchDirectory,
+                    script =>
+                        ["-i", inputPath, "-vn", .. script, "-map", FilterGraph.OutputLabel, track],
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -198,6 +248,46 @@ public sealed class MediaEditor : IMediaEditor
 
     private Task<FFmpegResult> RunAsync(string[] arguments, CancellationToken cancellationToken) =>
         _runner.RunFFmpegAsync(FFmpegArguments.Quiet(arguments), cancellationToken);
+
+    /// <summary>
+    /// Write <paramref name="graph"/> to a script in <paramref name="scratchDirectory"/>,
+    /// run the command <paramref name="arguments"/> builds around the option
+    /// pair that names it, and delete the script however FFmpeg finished.
+    /// </summary>
+    private async Task RunWithScriptAsync(
+        string graph,
+        string scratchDirectory,
+        Func<string[], string[]> arguments,
+        CancellationToken cancellationToken
+    )
+    {
+        var option = await ScriptOptionAsync(cancellationToken).ConfigureAwait(false);
+
+        Directory.CreateDirectory(scratchDirectory);
+        var script = Path.Combine(scratchDirectory, $"filtergraph-{Guid.NewGuid():N}.txt");
+        try
+        {
+            await File.WriteAllTextAsync(script, graph, cancellationToken).ConfigureAwait(false);
+            await RunAsync(arguments([option, script]), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            TryDelete(script);
+        }
+    }
+
+    private async Task<string> ScriptOptionAsync(CancellationToken cancellationToken)
+    {
+        if (_scriptOption is null)
+        {
+            var version = await _runner
+                .RunFFmpegAsync(VersionQuery, cancellationToken)
+                .ConfigureAwait(false);
+            _scriptOption = FilterScript.OptionFor(version.StandardOutput);
+        }
+
+        return _scriptOption;
+    }
 
     /// <summary>
     /// The file's length, or <see langword="null"/> when FFprobe could not tell.
@@ -233,8 +323,8 @@ public sealed class MediaEditor : IMediaEditor
         }
         catch (IOException)
         {
-            // An orphaned intermediate track is untidy, not fatal, and must
-            // never mask the failure that left it behind.
+            // An orphaned intermediate track or script is untidy, not fatal,
+            // and must never mask the failure that left it behind.
         }
         catch (UnauthorizedAccessException)
         {

@@ -144,6 +144,7 @@ internal sealed class PipelineHarness : IDisposable
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
                 Arg.Any<string>(),
+                Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(call => WriteRendered((string)call[3]));
@@ -153,6 +154,7 @@ internal sealed class PipelineHarness : IDisposable
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyList<Hit>>(),
                 Arg.Any<CensorMethod>(),
+                Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<CancellationToken>()
             )
