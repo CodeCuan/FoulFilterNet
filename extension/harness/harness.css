@@ -66,3 +66,41 @@ pre {
   border-left: 4px solid #d93025;
   padding-left: 0.75rem;
 }
+
+/* The column under the player, as YouTube lays it out and colours it. */
+ytd-watch-flexy,
+ytd-watch-metadata,
+ytd-channel-name {
+  display: block;
+}
+
+#below {
+  box-sizing: border-box;
+  width: 640px;
+  max-width: 100%;
+  padding: 12px 0;
+  background: var(--yt-sys-color-baseline--base-background);
+  color: var(--yt-sys-color-baseline--text-primary);
+  --yt-sys-color-baseline--base-background: #fff;
+  --yt-sys-color-baseline--text-primary: #0f0f0f;
+  --yt-sys-color-baseline--text-secondary: #606060;
+  --yt-sys-color-baseline--call-to-action: #065fd4;
+  --yt-sys-color-baseline--outline: rgba(0, 0, 0, 0.1);
+  --yt-sys-color-baseline--additive-background: rgba(0, 0, 0, 0.05);
+  --yt-sys-color-baseline--text-error: #990412;
+}
+
+html[dark] #below {
+  --yt-sys-color-baseline--base-background: #0f0f0f;
+  --yt-sys-color-baseline--text-primary: #f1f1f1;
+  --yt-sys-color-baseline--text-secondary: #aaa;
+  --yt-sys-color-baseline--call-to-action: #3ea6ff;
+  --yt-sys-color-baseline--outline: rgba(255, 255, 255, 0.2);
+  --yt-sys-color-baseline--additive-background: rgba(255, 255, 255, 0.1);
+  --yt-sys-color-baseline--text-error: #ff8983;
+}
+
+#video-title {
+  margin: 0;
+  font-size: 1.2rem;
+}

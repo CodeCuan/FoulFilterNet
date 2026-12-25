@@ -176,6 +176,20 @@ ones as a test set for the evaluator. They say what you watch and hold other
 people's audio, so they never leave this folder, and stay until you delete them
 on the review page. See [docs/09-flag-review-plan.md](docs/09-flag-review-plan.md).
 
+#### Flagging while you watch
+
+Press **Flag** in the row under the YouTube player, after the swear count, the moment
+something is wrong. It notes where the video is right then; the video plays on. Then say
+which it was: **Missed a swear**, or **Bad cut** (not a swear, or silent for too long or
+too short). That saves it. You can add a note, follow **Review** to open that flag in a
+new tab, or just press **Flag** again for the next one.
+
+*Not saved* says why, and **Retry** sends the same flag again without ever making two of
+it. If you move to another video or another flag first, it keeps trying in the background
+for a few minutes, as long as the tab is open; a note you had typed but not saved is sent
+too. Flag is not available during an ad, and is hidden while FoulFilter is off. A service
+from before this version cannot keep flags: restart it if the row says so.
+
 #### Reviewing flags
 
 Open `http://localhost:8000/review`, or follow the link on the upload page. The flags
@@ -408,6 +422,8 @@ After the dot a small grey pill counts the swears censored in this video so
 far, one per bleep or mute; its tooltip says how many have already played and
 whether the whole video has been heard yet. It is hidden until the first
 answer, while off, during an ad, and when the video could not be prepared.
+**Flag**, after it, saves what the filter got wrong
+([flagging](#flagging-while-you-watch)).
 An overlay appears over the player only while playback is being held, gives the
 reason, and offers **Play now** for that video (and **Enable sound** when
 Chrome has suspended the page's audio until a click). **Play now** plays at

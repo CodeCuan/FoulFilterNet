@@ -18,7 +18,34 @@
  * @typedef {{ type: 'ff/config', serverUrl: string | null }} ConfigMessage
  * @typedef {{ type: 'ff/badge', text: string, color: string, title: string }} BadgeMessage
  * @typedef {{ type: 'ff/launcher' }} LauncherMessage
- * @typedef {HeartbeatMessage | GetMessage | CancelMessage | ConfigMessage | BadgeMessage | LauncherMessage} Message
+ *
+ * @typedef {object} FlagPlayer  What the player was doing at the click, for finding other bugs.
+ * @property {string | null} method
+ * @property {number | null} offsetMs
+ * @property {number | null} playbackRate
+ * @property {string | null} mode
+ * @property {string | null} gateAction
+ * @property {string | null} gateReason
+ * @property {string | null} status
+ * @property {string | null} extensionVersion
+ *
+ * @typedef {object} FlagMessage
+ * @property {'ff/flag'} type
+ * @property {string} requestId  The same again for a retry: the service keeps one flag for it.
+ * @property {string} provider
+ * @property {string} videoId
+ * @property {number} position
+ * @property {'missed' | 'bad_cut'} kind
+ * @property {string | null} title
+ * @property {string | null} channel
+ * @property {Array<{ start: number, end: number, phrase: string }> | null} cuts  Null when unknown. Empty says the
+ *   player was cutting nothing, and is believed.
+ * @property {string | null} session  Of the cuts, as `revision`; null without them.
+ * @property {number | null} revision
+ * @property {FlagPlayer | null} player
+ *
+ * @typedef {{ type: 'ff/flag-note', id: string, note: string }} FlagNoteMessage
+ * @typedef {HeartbeatMessage | GetMessage | CancelMessage | ConfigMessage | BadgeMessage | LauncherMessage | FlagMessage | FlagNoteMessage} Message
  *
  * @typedef {{ ok: true, [key: string]: unknown } | Failure} Reply
  */
@@ -30,7 +57,32 @@ export const MessageType = Object.freeze({
   CONFIG: /** @type {'ff/config'} */ ('ff/config'),
   BADGE: /** @type {'ff/badge'} */ ('ff/badge'),
   LAUNCHER: /** @type {'ff/launcher'} */ ('ff/launcher'),
+  FLAG: /** @type {'ff/flag'} */ ('ff/flag'),
+  FLAG_NOTE: /** @type {'ff/flag-note'} */ ('ff/flag-note'),
 });
+
+/** What a flag can say (F01). */
+export const FLAG_KINDS = Object.freeze(['missed', 'bad_cut']);
+
+/** What the service keeps of a flag's title, channel, phrases and session. */
+export const FLAG_LABEL_MAX = 300;
+
+/** What it keeps of each of the player's words. */
+export const FLAG_PLAYER_TEXT_MAX = 200;
+
+/** The most cuts in one flag. The two minutes around it hold far fewer. */
+export const FLAG_CUTS_MAX = 200;
+
+/** The longest note the service takes. */
+export const FLAG_NOTE_MAX = 2000;
+
+const FLAG_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const FLAG_ID = /^\d{8}-\d{6}-[0-9a-f]{8}$/;
+
+/** Whether this is an id the service gives a flag: it goes into a path and a link. @param {unknown} id @returns {id is string} */
+export function isFlagId(id) {
+  return typeof id === 'string' && FLAG_ID.test(id);
+}
 
 /** The most characters a badge's text may have (Chrome shows about four). */
 export const BADGE_TEXT_MAX = 4;
@@ -108,6 +160,26 @@ export function launcherMessage() {
 }
 
 /**
+ * Save a flag (F04): the viewer says a swear was missed or a cut was wrong.
+ *
+ * @param {Omit<FlagMessage, 'type'>} args
+ * @returns {FlagMessage}
+ */
+export function flagMessage({ requestId, provider, videoId, position, kind, title, channel, cuts, session, revision, player }) {
+  return { type: MessageType.FLAG, requestId, provider, videoId, position, kind, title, channel, cuts, session, revision, player };
+}
+
+/**
+ * Change a flag's note; `''` clears it.
+ *
+ * @param {{ id: string, note: string }} args
+ * @returns {FlagNoteMessage}
+ */
+export function flagNoteMessage({ id, note }) {
+  return { type: MessageType.FLAG_NOTE, id, note };
+}
+
+/**
  * Whether a runtime message is addressed to this protocol at all. The worker
  * leaves anything else alone.
  *
@@ -169,11 +241,21 @@ export function parseMessage(raw) {
     return { ok: true, message: badgeMessage({ text: raw.text, color: raw.color, title: raw.title }) };
   }
 
+  if (raw.type === MessageType.FLAG_NOTE) {
+    if (!isFlagId(raw.id)) return invalid('id must be a flag id the service sent.');
+    if (!isText(raw.note, FLAG_NOTE_MAX)) return invalid(`A note can be at most ${FLAG_NOTE_MAX} characters.`);
+    return { ok: true, message: flagNoteMessage({ id: raw.id, note: raw.note }) };
+  }
+
   if (typeof raw.provider !== 'string' || typeof raw.videoId !== 'string') {
     return invalid('provider and videoId must be strings.');
   }
   if (raw.type === MessageType.CANCEL) {
     return { ok: true, message: cancelMessage({ provider: raw.provider, videoId: raw.videoId }) };
+  }
+
+  if (raw.type === MessageType.FLAG) {
+    return parseFlagMessage(raw);
   }
 
   if (!isOptional(raw.since, 'number') || !isOptional(raw.session, 'string')) {
@@ -188,6 +270,80 @@ export function parseMessage(raw) {
     return invalid('position must be a number.');
   }
   return { ok: true, message: heartbeatMessage({ ...read, position: raw.position }) };
+}
+
+/**
+ * A flag, with only the fields the service knows: it refuses any other.
+ *
+ * @param {Record<string, any>} raw  `provider` and `videoId` are strings.
+ * @returns {{ ok: true, message: FlagMessage } | Failure}
+ */
+function parseFlagMessage(raw) {
+  if (typeof raw.requestId !== 'string' || !FLAG_REQUEST_ID.test(raw.requestId)) {
+    return invalid('requestId must be 1 to 64 letters, digits, - or _.');
+  }
+  if (!FLAG_KINDS.includes(raw.kind)) return invalid(`kind must be one of: ${FLAG_KINDS.join(', ')}.`);
+  if (!isSeconds(raw.position)) return invalid('position must be a finite number of seconds, 0 or more.');
+  for (const name of ['title', 'channel', 'session']) {
+    if (!isMissing(raw[name]) && !isText(raw[name], FLAG_LABEL_MAX)) {
+      return invalid(`${name} must be null or a string of at most ${FLAG_LABEL_MAX} characters.`);
+    }
+  }
+  if (!isMissing(raw.revision) && !(Number.isSafeInteger(raw.revision) && raw.revision >= 0)) {
+    return invalid('revision must be null or a whole number, 0 or more.');
+  }
+
+  let cuts = null;
+  if (!isMissing(raw.cuts)) {
+    if (!Array.isArray(raw.cuts) || raw.cuts.length > FLAG_CUTS_MAX) {
+      return invalid(`cuts must be null or a list of at most ${FLAG_CUTS_MAX}.`);
+    }
+    cuts = [];
+    for (const cut of raw.cuts) {
+      if (!isObject(cut) || !isSeconds(cut.start) || !isSeconds(cut.end) || cut.end < cut.start || !isText(cut.phrase, FLAG_LABEL_MAX)) {
+        return invalid('Each cut must be {start, end, phrase}.');
+      }
+      cuts.push({ start: cut.start, end: cut.end, phrase: cut.phrase });
+    }
+  }
+
+  let player = null;
+  if (!isMissing(raw.player)) {
+    if (!isObject(raw.player)) return invalid('player must be an object or null.');
+    /** @type {Record<string, any>} */
+    const known = {};
+    for (const name of ['method', 'mode', 'gateAction', 'gateReason', 'status', 'extensionVersion']) {
+      if (!isMissing(raw.player[name]) && !isText(raw.player[name], FLAG_PLAYER_TEXT_MAX)) {
+        return invalid(`player.${name} must be null or a string of at most ${FLAG_PLAYER_TEXT_MAX} characters.`);
+      }
+      known[name] = raw.player[name] ?? null;
+    }
+    for (const name of ['offsetMs', 'playbackRate']) {
+      if (!isMissing(raw.player[name]) && !Number.isFinite(raw.player[name])) {
+        return invalid(`player.${name} must be null or a finite number.`);
+      }
+      known[name] = raw.player[name] ?? null;
+    }
+    player = /** @type {FlagPlayer} */ (known);
+  }
+
+  return {
+    ok: true,
+    message: flagMessage({
+      requestId: raw.requestId,
+      provider: raw.provider,
+      videoId: raw.videoId,
+      position: raw.position,
+      kind: raw.kind,
+      title: raw.title ?? null,
+      channel: raw.channel ?? null,
+      cuts,
+      // The service keeps these only with cuts, whose version they are.
+      session: cuts === null ? null : (raw.session ?? null),
+      revision: cuts === null ? null : (raw.revision ?? null),
+      player,
+    }),
+  };
 }
 
 /**
@@ -245,6 +401,21 @@ function invalid(detail) {
  */
 function isOptional(value, type) {
   return value === undefined || value === null || typeof value === type;
+}
+
+/** @param {unknown} value */
+function isMissing(value) {
+  return value === undefined || value === null;
+}
+
+/** @param {unknown} value @param {number} max */
+function isText(value, max) {
+  return typeof value === 'string' && value.length <= max;
+}
+
+/** @param {unknown} value */
+function isSeconds(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
 /**

@@ -152,10 +152,15 @@ extension's Details page if you care.
 | `src/launcher.js` | pure + store | What Doorman's state means: the stored snapshot (`snapshotOf`, `createLauncherStore` over `chrome.storage.local`), `isStarting`, `launcherHolds`, `adoption`, `optimisticStart`, `pollDelay`, the popup's `launcherLines` |
 | `src/launcher-control.js` | pure (injected) | The worker's Doorman logic: `switched` (a move: `POST /on`/`/off`, follow a start), `refresh` (read, store, adopt, follow), the adopted-change mark, the alarm |
 | `popup.html`, `src/popup.js` | adapter | Toolbar popup: the switch, one line of status (the active tab's toolbar title when on, *Starting FoulFilter…* while Doorman starts it), Doorman's ready/idle-stop line and note, a link to the options; asks the worker to read Doorman when opened |
-| `src/player-switch.js` | adapter (injected document) | The switch under the player: first child of `ytd-watch-flexy #below`, a row of its own in the normal flow at the left above the title (so YouTube's reflows carry it at every width), closed shadow root, YouTube's `--yt-spec-*` colours; put back on each sync if YouTube removed it; removes a stale copy left by an earlier content script |
+| `src/player-switch.js` | adapter (injected document) | The switch under the player: first child of `ytd-watch-flexy #below`, a row of its own in the normal flow at the left above the title (so YouTube's reflows carry it at every width), closed shadow root; carries the Flag button after the count, keeps every key pressed in the row from YouTube, and gives the focus back after YouTube moves it; put back on each sync if YouTube removed it; removes a stale copy left by an earlier content script |
 | `options.html`, `src/options.js` | adapter | Options page and "Test connection" |
 | `src/content-loader.js` | adapter (classic) | Content script: loads `src/content.js` as a module |
 | `src/content.js` | adapter (module) | Content script entry point: hands the real browser to `content-app.js`; `localStorage.ffDebug = '1'` on YouTube logs every session event |
+| `src/flag-model.js` | pure | The Flag button (F04) as a reducer: the choice, saving, *Not saved* and Retry, the note, what goes on in the background after the row moves on; `flagView` says what the row shows and `whyNotSaved` why |
+| `src/flag-control.js` | adapter (injected document) | Draws `flagView`, sends the model's effects, moves the focus for a keyboard only |
+| `src/flag-cuts.js` | pure | The cuts a flag sends: follows the playhead, so that a Hit which arrived after its stretch had played (**Play now**) is not reported as cut |
+| `src/page-info.js` | adapter (injected document) | The title and channel YouTube shows; null while the page is still about the previous video |
+| `src/row-style.js` | constants | YouTube's colours (new names, old names, light values), CSSOM styles, the focus ring |
 | `src/content-app.js` | adapter (injected everything) | The wiring (W15): page watcher → session reducer → gate controller, censor controller, overlay, the under-player switch, badge and the heartbeat timer; one gate + censor controller per `<video>`; attaches the audio graph on the first `play` |
 | `src/session.js` | pure | The content script's reducer: page, heartbeat replies (generation- and sequence-tagged), settings, "Play now", audio attach → state; derives the heartbeat cadence and request, the W13 gate input, censor mode, overlay and badge. Holds the failure policy (error tolerance, miniplayer mute), and the wait while Doorman starts the service |
 | `src/video-id.js` | pure | `https://www.youtube.com/watch?v=<id>` → the 11-character ID, anything else → null; `isVideoId` |
@@ -201,10 +206,12 @@ result back:
 | `cancelMessage({provider, videoId})` → `ff/cancel` | `DELETE /watch/{provider}/{id}` | `{ok: true, cancelled}` (404 → `cancelled: false`) |
 | `configMessage({serverUrl?})` → `ff/config` | `GET /config` (at `serverUrl` if given, else the saved one) | `{ok: true, config}` |
 | `badgeMessage({text, color, title})` → `ff/badge` | none: `chrome.action` badge text (≤ 4 characters), `#rrggbb` colour and tooltip on the sender's tab | `{ok: true}`; from a page with no tab, `invalid_request` |
+| `flagMessage({requestId, provider, videoId, position, kind, title, channel, cuts, session, revision, player})` → `ff/flag` | `POST /flags` (F01) | `{ok: true, flag: {id}}`; the same `requestId` again gives the same flag. `cuts: null` is "not known" and is left out; `[]` is "cutting nothing" and is believed |
+| `flagNoteMessage({id, note})` → `ff/flag-note` | `PATCH /flags/{id}` | `{ok: true, flag: {id}}` |
 | `launcherMessage()` → `ff/launcher` | Doorman's `GET /state` (at the saved launcher URL), stored and adopted | `{ok: true, launcher: snapshot}`; `launcher: null` with launcher control off |
 
 Every failure is `{ok: false, error: {kind, status?, detail?}}` with `kind`
-one of `unreachable`, `timeout` (3 s), `http`, `bad_response`,
+one of `unreachable`, `timeout` (3 s; 10 s for a flag or its note, which the service flushes to disk first), `http`, `bad_response`,
 `invalid_request`, or `extension` (the page could not reach the worker; from
 `createMessenger`). Send with `createMessenger((m) => chrome.runtime.sendMessage(m))`,
 which never rejects. `since` and `session` go on the query only when both are

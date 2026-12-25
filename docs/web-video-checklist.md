@@ -97,6 +97,12 @@ It binds `http://localhost:8000` from the project's launch profile. Then open
 | `offset` | `offsetMs` in the settings |
 | `debug` | Log every session event |
 
+The row under the player is the real one too, Flag button included, in a stand-in for
+YouTube's column. **Ad on/off**, **Navigate** (to the same video, a new watching period),
+**Take the row out** (as YouTube's re-rendering does) and **Dark on/off** try it, and the
+page answers `k`, `m` and space as YouTube does and lists the keys it heard: none pressed
+in the row may appear there.
+
 **Forget session** cancels the server's session; the transcript cache stays, so
 the next load is a cached view. For a true first view, delete
 `transcripts/file-<name>*.json` in the data directory first.

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRelay } from '../src/relay.js';
-import { cancelMessage, configMessage, getMessage, heartbeatMessage, launcherMessage } from '../src/protocol.js';
+import { cancelMessage, configMessage, flagMessage, flagNoteMessage, getMessage, heartbeatMessage, launcherMessage } from '../src/protocol.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 
 const VIDEO = { provider: 'youtube', videoId: 'YwARwww5aFo' };
@@ -219,5 +219,27 @@ describe('relay: ff/launcher (D04)', () => {
       throw new Error('x');
     });
     assert.equal((await r.handle(launcherMessage())).error.kind, 'extension');
+  });
+});
+
+describe('relay: flags (F04)', () => {
+  const FLAG = { ...VIDEO, requestId: 'r1', position: 1, kind: 'missed', title: null, channel: null, cuts: null, session: null, revision: null, player: null };
+
+  it('relays a flag as POST /flags', async () => {
+    const { handle, calls } = relay();
+    await handle(flagMessage(FLAG));
+    assert.deepEqual(calls.map((c) => [c.method, c.url]), [['POST', 'http://localhost:8000/flags']]);
+  });
+
+  it('relays a note as PATCH', async () => {
+    const { handle, calls } = relay();
+    await handle(flagNoteMessage({ id: '20261225-115713-85cc3011', note: 'x' }));
+    assert.deepEqual(calls.map((c) => [c.method, c.url]), [['PATCH', 'http://localhost:8000/flags/20261225-115713-85cc3011']]);
+  });
+
+  it('sends nothing for a flag that is not one', async () => {
+    const { handle, calls } = relay();
+    assert.equal((await handle(flagMessage({ ...FLAG, kind: 'x' }))).error.kind, 'invalid_request');
+    assert.equal(calls.length, 0);
   });
 });

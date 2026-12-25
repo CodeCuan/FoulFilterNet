@@ -22,11 +22,25 @@
       <video class="html5-main-video" controls preload="auto" playsinline></video>
     </div>
 
+    <!-- The column under it, where player-switch.js puts its row. -->
+    <ytd-watch-flexy>
+      <div id="below">
+        <ytd-watch-metadata>
+          <h2 id="video-title"></h2>
+          <ytd-channel-name><a>Harness channel</a></ytd-channel-name>
+        </ytd-watch-metadata>
+      </div>
+    </ytd-watch-flexy>
+
     <p class="controls">
       <button id="play" type="button">Play</button>
       <button id="again" type="button">Record again from 0</button>
       <button id="forget" type="button">Forget session</button>
       <button id="method" type="button">Switch method</button>
+      <button id="ad" type="button">Ad on/off</button>
+      <button id="navigate" type="button">Navigate</button>
+      <button id="rerender" type="button">Take the row out</button>
+      <button id="dark" type="button">Dark on/off</button>
       <span>Badge: <span id="badge">(none)</span></span>
     </p>
 
@@ -41,6 +55,7 @@
 
     <p id="truth"></p>
     <pre id="status"></pre>
+    <pre id="keys"></pre>
     <pre id="report"></pre>
 
     <script type="module" src="harness.js"></script>

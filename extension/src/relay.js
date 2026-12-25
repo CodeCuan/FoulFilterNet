@@ -116,6 +116,10 @@ export function createRelay({
           return await api.cancel(message);
         case MessageType.CONFIG:
           return await api.config();
+        case MessageType.FLAG:
+          return await api.flag(message);
+        case MessageType.FLAG_NOTE:
+          return await api.flagNote(message);
       }
     } catch (error) {
       // The api-client never throws; this is a last line so a bug cannot

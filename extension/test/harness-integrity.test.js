@@ -77,6 +77,13 @@ describe('harness files', () => {
     assert.match(html, /<video class="html5-main-video"/);
   });
 
+  it('gives the row under the player its place, and runs the real one', () => {
+    assert.match(read('harness/index.html'), /<ytd-watch-flexy>\s*<div id="below">/);
+    const imports = importsOf('harness/harness.js');
+    assert.ok(imports.includes('../src/player-switch.js'));
+    assert.ok(imports.includes('../src/flag-control.js'));
+  });
+
   it('runs the real wiring, not a copy', () => {
     const imports = importsOf('harness/harness.js');
     assert.ok(imports.includes('../src/content-app.js'));

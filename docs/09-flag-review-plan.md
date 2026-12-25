@@ -197,6 +197,10 @@ Mockup: [mockups/09-review.html](mockups/09-review.html).
   space) would otherwise fire, since the closed shadow root hides the input from it.
 - "Saved" and "Not saved" are announced (`role="status"`).
 - Review opens the saved server URL's `/review#<id>` in a new tab.
+- The cuts sent are those the viewer *heard*: after "Play now" a Hit can arrive once its
+  stretch has already played, and is then left out (`flag-cuts.js`).
+- What was not saved when the row moves on is tried again in the background, never on
+  another video's row; an unsent note is sent.
 
 ## Using it
 

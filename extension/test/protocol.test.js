@@ -14,12 +14,14 @@ import {
   isReply,
   launcherMessage,
   parseMessage,
+  flagMessage,
+  flagNoteMessage,
 } from '../src/protocol.js';
 
 const VIDEO = { provider: 'youtube', videoId: 'YwARwww5aFo' };
 
 describe('MessageType', () => {
-  it('names the six messages', () => {
+  it('names the eight messages', () => {
     assert.deepEqual({ ...MessageType }, {
       HEARTBEAT: 'ff/heartbeat',
       GET: 'ff/get',
@@ -27,6 +29,8 @@ describe('MessageType', () => {
       CONFIG: 'ff/config',
       BADGE: 'ff/badge',
       LAUNCHER: 'ff/launcher',
+      FLAG: 'ff/flag',
+      FLAG_NOTE: 'ff/flag-note',
     });
   });
 
@@ -295,4 +299,89 @@ describe('the launcher message (D04)', () => {
   it('is a protocol message', () => {
     assert.equal(isProtocolMessage(launcherMessage()), true);
   });
+});
+
+describe('the flag message (F04)', () => {
+  const FLAG = Object.freeze({
+    ...VIDEO,
+    requestId: '4f0c-1',
+    position: 50.5,
+    kind: 'missed',
+    title: 'A title',
+    channel: null,
+    cuts: [{ start: 49.4, end: 50.4, phrase: 'damn' }],
+    session: 's1',
+    revision: 4,
+    player: {
+      method: 'silence',
+      offsetMs: 0,
+      playbackRate: 1,
+      mode: 'filter',
+      gateAction: 'none',
+      gateReason: null,
+      status: 'filtering',
+      extensionVersion: '0.1.0',
+    },
+  });
+  const parse = (over) => parseMessage({ ...flagMessage(FLAG), ...over });
+
+  it('parses to itself', () => {
+    assert.deepEqual(parse({}), { ok: true, message: { type: 'ff/flag', ...FLAG } });
+  });
+
+  it('drops members the service would refuse, at every depth', () => {
+    const raw = { extra: 1, cuts: [{ ...FLAG.cuts[0], extra: 1 }], player: { ...FLAG.player, extra: 1 } };
+    assert.deepEqual(parse(raw).message, { type: 'ff/flag', ...FLAG });
+  });
+
+  it('keeps "cutting nothing" apart from "not known"', () => {
+    assert.deepEqual([parse({ cuts: [] }).message.cuts, parse({ cuts: undefined }).message.cuts], [[], null]);
+  });
+
+  it('drops the session and revision without cuts', () => {
+    const { message } = parse({ cuts: null });
+    assert.deepEqual([message.session, message.revision], [null, null]);
+  });
+
+  for (const [what, over] of [
+    ['no request id', { requestId: '' }],
+    ['a request id with a slash', { requestId: 'a/b' }],
+    ['a long request id', { requestId: 'a'.repeat(65) }],
+    ['an unknown kind', { kind: 'good' }],
+    ['a position that is not a number', { position: NaN }],
+    ['a negative position', { position: -1 }],
+    ['a long title', { title: 'x'.repeat(301) }],
+    ['a channel that is not text', { channel: 3 }],
+    ['a fractional revision', { revision: 1.5 }],
+    ['cuts that are not a list', { cuts: {} }],
+    ['too many cuts', { cuts: Array(201).fill(FLAG.cuts[0]) }],
+    ['a cut that ends before it starts', { cuts: [{ start: 2, end: 1, phrase: 'x' }] }],
+    ['a cut without a phrase', { cuts: [{ start: 1, end: 2 }] }],
+    ['a player that is not an object', { player: 'x' }],
+    ['a long player value', { player: { mode: 'x'.repeat(201) } }],
+    ['an offset that is not a number', { player: { offsetMs: '0' } }],
+    ['no video', { videoId: undefined }],
+  ]) {
+    it(`refuses ${what}`, () => {
+      assert.equal(parse(over).error?.kind, 'invalid_request');
+    });
+  }
+});
+
+describe('the flag note message (F04)', () => {
+  const NOTE = Object.freeze({ id: '20261225-115713-85cc3011', note: 'x' });
+
+  it('parses, an empty note included', () => {
+    assert.deepEqual(parseMessage(flagNoteMessage({ ...NOTE, note: '' })).message, { type: 'ff/flag-note', ...NOTE, note: '' });
+  });
+
+  for (const [what, over] of [
+    ['an id that is a path', { id: '../manifest.json' }],
+    ['a note that is not text', { note: null }],
+    ['a note longer than the service takes', { note: 'x'.repeat(2001) }],
+  ]) {
+    it(`refuses ${what}`, () => {
+      assert.equal(parseMessage({ ...flagNoteMessage(NOTE), ...over }).error?.kind, 'invalid_request');
+    });
+  }
 });

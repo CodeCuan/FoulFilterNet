@@ -11,6 +11,7 @@
 
 import { getPageAudio } from './audio-graph.js';
 import { startContent } from './content-app.js';
+import { createFlagControl } from './flag-control.js';
 import { createLauncherStore } from './launcher.js';
 import { createPlayerSwitch } from './player-switch.js';
 import { createMessenger } from './protocol.js';
@@ -36,6 +37,9 @@ const app = startContent({
   // D04: Doorman's state as the worker stores it, so the page waits calmly while the service starts.
   launcher: createLauncherStore({ area: chrome.storage.local, onChanged: chrome.storage.onChanged }),
   createPlayerSwitch,
+  createFlagControl,
+  // Read now: an extension reloaded under the page can no longer be asked.
+  extensionVersion: chrome.runtime.getManifest().version,
   setEnabled: createToggle({ store: settings }).set,
   audio: getPageAudio(),
   log: debugEnabled() ? (what, detail) => console.debug('FoulFilter', what, detail) : undefined,

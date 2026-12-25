@@ -435,3 +435,127 @@ describe('player switch: clicks', () => {
     assert.equal(s.sw.host.parentNode, null);
   });
 });
+
+describe('player switch: the rest of the row (F04)', () => {
+  /** A row holding a note box, in a page that says what has the focus. */
+  function row() {
+    const s = setup();
+    const note = new FakeElement('input');
+    note.focuses = 0;
+    note.focus = () => note.focuses++;
+    let mutated = null;
+    const removed = [];
+    let pressElsewhere = null;
+    s.document.addEventListener = (type, listener) => (pressElsewhere = listener);
+    class Observer {
+      constructor(callback) {
+        mutated = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const sw = createPlayerSwitch({
+      document: s.document,
+      onToggle: () => {},
+      trailing: note,
+      onRemoved: () => removed.push(1),
+      MutationObserver: Observer,
+    });
+    Object.defineProperty(sw.host, 'isConnected', { get: () => sw.host.parentNode !== null });
+    s.document.activeElement = s.document.body;
+    sw.render(ON, s.below);
+    const focusNote = () => {
+      sw.host.shadow.activeElement = note;
+      sw.host.dispatchEvent(new Event('focusin'));
+    };
+    return { ...s, sw, note, removed, focusNote, pressElsewhere, mutate: () => mutated([]) };
+  }
+
+  it('puts what follows the count last', () => {
+    const r = row();
+    assert.equal(r.sw.host.shadow.children.at(-1), r.note);
+  });
+
+  it('wraps where it is narrow', () => {
+    assert.equal(row().sw.host.style.get('flex-wrap'), 'wrap');
+  });
+
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    it(`keeps every ${type} from YouTube, and lets it work`, () => {
+      const r = row();
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      let stopped = false;
+      event.stopPropagation = () => (stopped = true);
+      r.sw.host.dispatchEvent(event);
+      assert.deepEqual([stopped, event.defaultPrevented], [true, false]);
+    });
+  }
+
+  it('gives the focus back when the page took the row out', () => {
+    const r = row();
+    r.focusNote();
+    r.sw.host.remove();
+    r.sw.host.shadow.activeElement = null;
+    r.sw.render(ON, r.below);
+    assert.equal(r.note.focuses, 1);
+  });
+
+  it('does not take the focus from where the user has gone', () => {
+    const r = row();
+    r.focusNote();
+    r.sw.host.remove();
+    r.sw.host.shadow.activeElement = null;
+    r.document.activeElement = new FakeElement('input');
+    r.sw.render(ON, r.below);
+    assert.equal(r.note.focuses, 0);
+  });
+
+  it('gives it back when the page moved something around the row', () => {
+    const r = row();
+    r.focusNote();
+    r.sw.host.shadow.activeElement = null;
+    r.sw.host.dispatchEvent(new Event('focusout'));
+    r.sw.render(ON, r.below);
+    assert.equal(r.note.focuses, 1);
+  });
+
+  for (const [how, leave] of [
+    ['to another element', (r) => r.sw.host.dispatchEvent(Object.assign(new Event('focusout'), { relatedTarget: {} }))],
+    ['by a press elsewhere', (r) => r.pressElsewhere({ target: r.below })],
+  ]) {
+    it(`forgets the focus once the user goes ${how}`, () => {
+      const r = row();
+      r.focusNote();
+      r.sw.host.shadow.activeElement = null;
+      leave(r);
+      r.sw.render(ON, r.below);
+      assert.equal(r.note.focuses, 0);
+    });
+  }
+
+  it('gives the focus back when the page moved the row', () => {
+    const r = row();
+    r.focusNote();
+    r.sw.host.shadow.activeElement = null;
+    r.sw.host.dispatchEvent(new Event('focusout'));
+    r.mutate();
+    assert.equal(r.note.focuses, 1);
+  });
+
+  it('does not bring the focus back to a part that is hidden now', () => {
+    const r = row();
+    r.focusNote();
+    r.sw.host.shadow.activeElement = null;
+    r.note.getClientRects = () => [];
+    r.sw.render(ON, r.below);
+    assert.equal(r.note.focuses, 0);
+  });
+
+  it('says at once when the page takes it out, and not for other changes', () => {
+    const r = row();
+    r.mutate();
+    r.sw.host.remove();
+    r.mutate();
+    assert.equal(r.removed.length, 1);
+  });
+});

@@ -298,6 +298,12 @@ async function start({
       destroy: () => switchRenders.push({ destroyed: true }),
     };
   };
+  let flagOptions = null;
+  const flagUpdates = [];
+  const createFlagControl = (options) => {
+    flagOptions = options;
+    return { element: {}, update: (now) => flagUpdates.push(now), destroy: () => flagUpdates.push('destroyed') };
+  };
   const below = { isConnected: true };
   document.elements.set(BELOW_SELECTOR, below);
   const saved = [];
@@ -328,6 +334,8 @@ async function start({
     audio,
     createOverlay,
     createPlayerSwitch,
+    createFlagControl,
+    extensionVersion: '0.1.0',
     setEnabled,
     MutationObserver: observers.FakeObserver,
     now: () => clock.now,
@@ -356,6 +364,10 @@ async function start({
     get switchModel() {
       return switchRenders.filter((r) => r.model).at(-1);
     },
+    /** What a click on Flag would send. */
+    capture: () => flagOptions.capture(),
+    flagOptions,
+    flagUpdates,
     get switchCallbacks() {
       return switchCallbacks;
     },
@@ -1577,5 +1589,169 @@ describe('content app: waiting for Doorman to start the service (D04)', () => {
     h.app.stop();
     await h.clock.advance(20_000);
     assert.equal(h.launcherAsks.length, 1);
+  });
+});
+
+describe('content app: the Flag button (F04)', () => {
+  /** Let the video run to `position`, as timeupdate tells it. */
+  const playTo = (h, position) => {
+    for (let p = h.video.currentTime; p < position; p += 0.25) {
+      h.video.currentTime = p;
+      h.video.fire('timeupdate');
+    }
+    h.video.currentTime = position;
+    h.video.fire('timeupdate');
+  };
+  /** Jump, as the element does it. */
+  const seek = (h, position) => {
+    h.video.currentTime = position;
+    h.video.fire('seeking');
+  };
+
+  /** Started, with the first heartbeat sent. */
+  const begin = async (options) => {
+    const h = await start(options);
+    await h.clock.advance(0);
+    return h;
+  };
+
+  it('puts the flag control into the switch row', async () => {
+    const h = await begin();
+    assert.ok(h.switchCallbacks.trailing);
+  });
+
+  it('captures the exact playhead, the video and the cuts together', async () => {
+    const h = await begin();
+    await h.play();
+    playTo(h, 12.3456);
+    const { provider, videoId, position, cuts, session, revision } = h.capture();
+    assert.deepEqual(
+      { provider, videoId, position, cuts, session, revision },
+      { provider: 'youtube', videoId: A, position: 12.3456, cuts: [HIT], session: 's1', revision: 1 },
+    );
+  });
+
+  it('captures what the player is doing', async () => {
+    const h = await begin({ settings: { offsetMs: 40, censorMethod: 'bleep' } });
+    await h.play();
+    assert.deepEqual(h.capture().player, {
+      method: 'bleep',
+      offsetMs: 40,
+      playbackRate: 1,
+      mode: 'filter',
+      gateAction: h.app.derived.gate.action,
+      gateReason: h.app.derived.gate.reason,
+      status: 'filtering',
+      extensionVersion: '0.1.0',
+    });
+  });
+
+  it('does not know the cuts before the first answer', async () => {
+    const h = await begin({ manual: true });
+    const { cuts, session, revision } = h.capture();
+    assert.deepEqual([cuts, session, revision], [null, null, null]);
+  });
+
+  it('knows there were none when the answer has none', async () => {
+    const h = await begin({ server: () => ({ ok: true, view: view({ hits: [] }) }) });
+    assert.deepEqual(h.capture().cuts, []);
+  });
+
+  it('keeps the Hits of an unchanged answer', async () => {
+    let first = true;
+    const h = await begin({
+      server: () => {
+        const answer = first ? view() : view({ unchanged: true, hits: null });
+        first = false;
+        return { ok: true, view: answer };
+      },
+    });
+    await h.clock.advance(HEARTBEAT_MS * 2);
+    assert.deepEqual(h.capture().cuts, [HIT]);
+  });
+
+  it('never sends the previous video\'s cuts with the next one', async () => {
+    const h = await begin({ manual: true });
+    await h.answer({ ok: true, view: view() });
+    await h.navigate(url(B));
+    const { videoId, cuts } = h.capture();
+    assert.deepEqual([videoId, cuts], [B, null]);
+  });
+
+  it('does not say a swear was cut that "Play now" let through before it was heard', async () => {
+    const h = await begin({ manual: true });
+    h.overlayCallbacks.onUnfiltered();
+    await flush();
+    playTo(h, 12);
+    await h.answer({ ok: true, view: view() });
+    assert.deepEqual(h.capture().cuts, []);
+  });
+
+  it('says it was cut when it is played again', async () => {
+    const h = await begin({ manual: true });
+    h.overlayCallbacks.onUnfiltered();
+    await flush();
+    playTo(h, 12);
+    await h.answer({ ok: true, view: view() });
+    seek(h, 9);
+    playTo(h, 12);
+    assert.deepEqual(h.capture().cuts, [HIT]);
+  });
+
+  it('says nothing was cut when the audio could not be routed', async () => {
+    const h = await begin({ attachError: { kind: 'audio', detail: 'x' } });
+    h.overlayCallbacks.onUnfiltered();
+    await flush();
+    assert.equal(h.app.state.hits.length, 1);
+    assert.deepEqual(h.capture().cuts, []);
+  });
+
+  it('has nothing to flag during an ad', async () => {
+    const h = await begin();
+    await h.setAd(true);
+    assert.equal(h.capture(), null);
+    assert.equal(h.flagUpdates.at(-1).ad, true);
+  });
+
+  it('has nothing to flag while leaving, and tells the row', async () => {
+    const h = await begin();
+    h.document.fire('yt-navigate-start');
+    assert.equal(h.capture(), null);
+    assert.equal(h.flagUpdates.at(-1).page, null);
+  });
+
+  it('gives each watching period its own row', async () => {
+    const h = await begin();
+    const before = h.flagUpdates.at(-1).page;
+    await h.navigate(url(B));
+    assert.notEqual(h.flagUpdates.at(-1).page, before);
+  });
+
+  it('hides with the switch', async () => {
+    const h = await begin({ settings: { enabled: false } });
+    assert.equal(h.flagUpdates.at(-1).on, false);
+  });
+
+  it('links to the saved server', async () => {
+    const h = await begin({ settings: { serverUrl: 'http://127.0.0.1:9000' } });
+    assert.equal(h.flagOptions.serverUrl(), 'http://127.0.0.1:9000');
+  });
+
+  it('renders the row again at once when the page takes it out, then at most every 250 ms', async () => {
+    const h = await begin({ manual: true });
+    const before = h.switchRenders.length;
+    h.switchCallbacks.onRemoved();
+    h.switchCallbacks.onRemoved();
+    assert.equal(h.switchRenders.length, before + 1);
+    await h.clock.advance(249);
+    const quiet = h.switchRenders.length;
+    await h.clock.advance(1);
+    assert.equal(h.switchRenders.length, quiet + 1);
+  });
+
+  it('is stopped with the rest', async () => {
+    const h = await begin();
+    h.app.stop();
+    assert.equal(h.flagUpdates.at(-1), 'destroyed');
   });
 });

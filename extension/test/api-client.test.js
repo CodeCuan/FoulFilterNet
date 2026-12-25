@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_TIMEOUT_MS,
+  FLAG_TIMEOUT_MS,
   PROVIDERS,
   WATCH_STATES,
   createApiClient,
@@ -802,4 +803,107 @@ describe('parseWatchView', () => {
       assert.equal(parseWatchView(json), null);
     });
   }
+});
+
+describe('flags (F04)', () => {
+  const ID = '20261225-115713-85cc3011';
+  const FLAG = Object.freeze({
+    ...VIDEO,
+    requestId: 'r1',
+    position: 50.5,
+    kind: 'missed',
+    title: 'A title',
+    channel: 'A channel',
+    cuts: [{ start: 49.4, end: 50.4, phrase: 'damn' }],
+    session: 's1',
+    revision: 4,
+    player: {
+      method: 'silence',
+      offsetMs: 0,
+      playbackRate: 1,
+      mode: 'filter',
+      gateAction: 'none',
+      gateReason: 'covered',
+      status: 'filtering',
+      extensionVersion: '0.1.0',
+    },
+  });
+  const sent = async (over) => {
+    const { api, calls } = client(response(201, { id: ID }));
+    await api.flag({ ...FLAG, ...over });
+    return JSON.parse(calls[0].init.body);
+  };
+
+  it('posts exactly the members of the contract', async () => {
+    assert.deepEqual(await sent({}), {
+      request_id: 'r1',
+      provider: 'youtube',
+      video_id: VIDEO.videoId,
+      position: 50.5,
+      kind: 'missed',
+      title: 'A title',
+      channel: 'A channel',
+      cuts: [{ start: 49.4, end: 50.4, phrase: 'damn' }],
+      session: 's1',
+      revision: 4,
+      player: {
+        method: 'silence',
+        offset_ms: 0,
+        playback_rate: 1,
+        mode: 'filter',
+        gate_action: 'none',
+        gate_reason: 'covered',
+        status: 'filtering',
+        extension_version: '0.1.0',
+      },
+    });
+  });
+
+  it('leaves out what is not known, the cuts with their session', async () => {
+    const body = await sent({ title: null, channel: null, cuts: null, player: null });
+    assert.deepEqual(Object.keys(body), ['request_id', 'provider', 'video_id', 'position', 'kind']);
+  });
+
+  it('sends an empty list of cuts as one', async () => {
+    assert.deepEqual((await sent({ cuts: [] })).cuts, []);
+  });
+
+  it('answers with the id, for a new flag and for one it made before', async () => {
+    for (const status of [201, 200]) {
+      assert.deepEqual(await client(response(status, { id: ID, more: 1 })).api.flag(FLAG), { ok: true, flag: { id: ID } });
+    }
+  });
+
+  it('does not take an id that could not be one', async () => {
+    const result = await client(response(201, { id: '../x' })).api.flag(FLAG);
+    assert.equal(result.error.kind, 'bad_response');
+  });
+
+  it('gives a flag 10 s, as the service flushes it to disk first', async () => {
+    const { api, timers } = client(() => new Promise(() => {}));
+    api.flag(FLAG);
+    api.heartbeat({ ...VIDEO, position: 1 });
+    assert.deepEqual([...timers.timers.values()].map((t) => t.ms), [FLAG_TIMEOUT_MS, DEFAULT_TIMEOUT_MS]);
+  });
+
+  it('sends nothing the service would refuse for its size', async () => {
+    const { api, calls } = client(response(201, { id: ID }));
+    const cuts = Array(200).fill({ start: 1, end: 2, phrase: 'é'.repeat(300) });
+    assert.equal((await api.flag({ ...FLAG, cuts })).error.kind, 'invalid_request');
+    assert.equal(calls.length, 0);
+  });
+
+  it('patches the note', async () => {
+    const { api, calls } = client(response(200, { id: ID }));
+    await api.flagNote({ id: ID, note: 'x' });
+    const [{ url, init }] = calls;
+    assert.deepEqual([init.method, url, init.body], ['PATCH', `${SERVER}/flags/${ID}`, '{"note":"x"}']);
+    assert.equal(init.headers['Content-Type'], 'application/json');
+  });
+
+  it('never builds a path from anything but a flag id', async () => {
+    const { api, calls } = client(response(200, { id: ID }));
+    assert.equal((await api.flagNote({ id: '../watch', note: 'x' })).error.kind, 'invalid_request');
+    assert.equal(calls.length, 0);
+  });
 });

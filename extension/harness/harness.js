@@ -8,8 +8,10 @@
 //                                 file-bridge.js (fake YouTube ID <-> dev file)
 //   chrome.action (badge)      -> a recorder shown on the page
 //   chrome.storage             -> an in-memory settings store
-//   the YouTube page           -> index.html's #movie_player and
-//                                 video.html5-main-video, and a window whose
+//   the YouTube page           -> index.html's #movie_player,
+//                                 video.html5-main-video and #below (the row
+//                                 with the switch and the Flag button), its
+//                                 k, m, f and space shortcuts, and a window whose
 //                                 location is a fake watch URL
 //
 // While the video plays, tap.js measures what reaches the speakers; when it
@@ -24,6 +26,8 @@
 
 import { createAudioGraphs } from '../src/audio-graph.js';
 import { startContent } from '../src/content-app.js';
+import { createFlagControl } from '../src/flag-control.js';
+import { createPlayerSwitch, SWITCH_HOST_ID } from '../src/player-switch.js';
 import { createMessenger } from '../src/protocol.js';
 import { createRelay } from '../src/relay.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
@@ -83,6 +87,10 @@ $('truth').textContent = fixture
     : `Ground truth: ${fixture.spans.map((s) => `"${s.phrase}" ${s.start}–${s.end}s`).join(', ')}`
   : 'Ground truth: this file is not in /dev/media/manifest.json, so nothing can be checked.';
 
+// The tab's title and its count of notifications, as YouTube writes them.
+document.title = `(2) ${file} - YouTube`;
+$('video-title').textContent = file;
+
 for (const link of document.querySelectorAll('a[data-query]')) {
   const target = new URL(location.href);
   target.search = /** @type {HTMLElement} */ (link).dataset.query ?? '';
@@ -122,6 +130,10 @@ const app = startContent({
   send,
   settings,
   audio,
+  createPlayerSwitch,
+  createFlagControl,
+  extensionVersion: 'harness',
+  setEnabled: async (enabled) => settings.update({ enabled }).enabled,
   log: debug ? (what, detail) => console.debug('FoulFilter', what, detail) : undefined,
 });
 
@@ -232,6 +244,30 @@ $('method').addEventListener('click', () => {
   location.href = next.toString();
 });
 
+// YouTube's shortcuts, listened for where it does. A key pressed in the row
+// must never get here.
+/** @type {string[]} */
+const keysHeard = [];
+document.addEventListener('keydown', (event) => {
+  keysHeard.push(event.key);
+  $('keys').textContent = `keys the page heard: ${keysHeard.slice(-20).map((key) => JSON.stringify(key)).join(' ')}`;
+  if (event.key === 'm') video.muted = !video.muted;
+  else if (event.key === 'k' || event.key === ' ') {
+    event.preventDefault();
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }
+});
+
+$('ad').addEventListener('click', () => $('movie_player').classList.toggle('ad-showing'));
+$('dark').addEventListener('click', () => document.documentElement.toggleAttribute('dark'));
+// To the same video, which is a new watching period all the same.
+$('navigate').addEventListener('click', () => {
+  document.dispatchEvent(new Event('yt-navigate-start'));
+  setTimeout(() => document.dispatchEvent(new Event('yt-navigate-finish')), 300);
+});
+$('rerender').addEventListener('click', () => document.getElementById(SWITCH_HOST_ID)?.remove());
+
 /** For driving the harness from DevTools or an automation tool. */
 window.__ffHarness = {
   app,
@@ -247,6 +283,7 @@ window.__ffHarness = {
   get timeline() {
     return timeline.entries;
   },
+  keysHeard,
   finish,
   reset,
   evaluateNow: () => evaluate({ samples, spans: fixture?.spans ?? [], method }),

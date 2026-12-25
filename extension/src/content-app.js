@@ -40,13 +40,21 @@
 //   LAUNCHER_NUDGE_MS, which wakes a worker MV3 stopped mid-start and restarts
 //   its poll. Only while on with launcher control on, and only with a source:
 //   the harness passes none and so never asks.
+// - The Flag button (F04) sits in the switch's row. `captureFlag` reads, in
+//   its click, everything a flag says: the position and what the player is
+//   doing from the same instant, and the cuts from flag-cuts.js, which follows
+//   the playhead on every sync. A view exists only for the video being watched
+//   (session.js drops it with the generation), so without one the cuts are
+//   unknown and left out: an empty list would claim that nothing was cut.
 // - `sync()` is not re-entered: an event raised while applying (a fake
 //   element fires `pause` at once) runs one more pass afterwards.
 
 import { createCensorController } from './censor-controller.js';
 import { createGateController } from './gate-controller.js';
+import { createPlayedCuts } from './flag-cuts.js';
 import { createOverlay } from './overlay.js';
 import { PLAYER_SELECTOR, watchPage } from './page.js';
+import { createPageInfo } from './page-info.js';
 import { BELOW_SELECTOR } from './player-switch.js';
 import { badgeMessage, heartbeatMessage, launcherMessage } from './protocol.js';
 import {
@@ -123,6 +131,8 @@ export const LAUNCHER_NUDGE_MS = 5000;
  * @param {typeof watchPage} [options.watchPage]
  * @param {typeof createOverlay} [options.createOverlay]
  * @param {typeof import('./player-switch.js').createPlayerSwitch} [options.createPlayerSwitch]  The under-player switch; none if absent.
+ * @param {typeof import('./flag-control.js').createFlagControl} [options.createFlagControl]  The Flag button; none if absent, or without the switch.
+ * @param {string | null} [options.extensionVersion]  Recorded with a flag.
  * @param {(enabled: boolean) => Promise<unknown>} [options.setEnabled]  What its click calls: toggle.js's `set`.
  * @param {typeof MutationObserver} [options.MutationObserver]
  * @param {() => number} [options.now]  Milliseconds.
@@ -142,6 +152,8 @@ export function startContent({
   watchPage: watch = watchPage,
   createOverlay: makeOverlay = createOverlay,
   createPlayerSwitch: makeSwitch,
+  createFlagControl: makeFlagControl,
+  extensionVersion = null,
   setEnabled,
   MutationObserver,
   now = Date.now,
@@ -183,13 +195,40 @@ export function startContent({
   }
 
   const overlay = makeOverlay({ document, onUnfiltered: clickUnfiltered, onEnable: clickEnable });
-  const playerSwitch = makeSwitch?.({ document, onToggle: clickToggle }) ?? null;
+  const playedCuts = createPlayedCuts();
+  const pageInfo = createPageInfo({ document });
+  const flagControl =
+    makeSwitch && makeFlagControl
+      ? makeFlagControl({
+          document,
+          send,
+          capture: captureFlag,
+          serverUrl: () => state.settings.serverUrl,
+          setTimeout,
+          clearTimeout,
+        })
+      : null;
+  let restoringRow = false;
+  const playerSwitch =
+    makeSwitch?.({
+      document,
+      onToggle: clickToggle,
+      ...(flagControl ? { trailing: flagControl.element } : {}),
+      onRemoved: restoreRow,
+      MutationObserver: MutationObserver ?? /** @type {any} */ (window).MutationObserver,
+    }) ?? null;
 
   const watcher = watch({
     document,
     window,
     ...(MutationObserver ? { MutationObserver } : {}),
-    onChange: (page) => dispatch({ type: 'page', page }),
+    onChange: (page, previous) => {
+      if (previous?.phase === 'watching' && previous.videoId !== null && page.videoId !== previous.videoId) {
+        pageInfo.left(previous.videoId);
+      }
+      if (page.generation !== previous?.generation) playedCuts.reset();
+      dispatch({ type: 'page', page });
+    },
   });
 
   /** @returns {Media | null} */
@@ -216,7 +255,10 @@ export function startContent({
       sync();
     };
     // W17: a seek is heartbeated at once, so the server re-plans from the new playhead.
-    const onSeek = () => dispatch({ type: 'seek' });
+    const onSeek = () => {
+      playedCuts.interrupt();
+      dispatch({ type: 'seek' });
+    };
     const gate = createGateController({ video, now, onPlayWhileHeld: onMedia, onUserPause: onMedia, onPlayError: onMedia });
     for (const type of GATE_EVENTS) video.addEventListener(type, onMedia);
     video.addEventListener('play', onPlay);
@@ -242,6 +284,7 @@ export function startContent({
     if (bound === null) return;
     const old = bound;
     bound = null;
+    playedCuts.interrupt();
     old.gate.stop();
     old.censor?.stop();
     old.graph?.muteNow();
@@ -316,6 +359,72 @@ export function startContent({
     setEnabled?.(enabled)?.catch?.(() => {});
   }
 
+  /**
+   * The Hits really being applied: none while the censor is open, or when the
+   * page's audio could not be routed ("Play now" after an audio error plays the
+   * element itself, whatever Hits are held).
+   *
+   * @param {Derived} d
+   */
+  function hitsInForce(d) {
+    return d.mode === 'open' || state.audio.status === 'failed' ? [] : d.hits;
+  }
+
+  /** Tell flag-cuts.js where the playhead is, and what is cutting from here on. @param {Derived} d */
+  function followPlayhead(d) {
+    const b = bound;
+    // Muted is neither: a hold is silent, and is no cut.
+    if (b === null || state.page.phase !== 'watching' || state.page.adShowing || b.video.seeking || d.mode === 'mute') {
+      playedCuts.interrupt();
+    } else {
+      playedCuts.at(b.video.currentTime, hitsInForce(d));
+    }
+  }
+
+  /** @returns {import('./flag-model.js').Capture | null} */
+  function captureFlag() {
+    const media = readMedia();
+    const { videoId, page, view, hits } = state;
+    if (media === null || videoId === null || page.phase !== 'watching' || page.adShowing) return null;
+    if (!Number.isFinite(media.position)) return null;
+    const d = deriveSession(state, media);
+    followPlayhead(d);
+    const known = view !== null && view.videoId === videoId && hits !== null;
+    return {
+      provider: 'youtube',
+      videoId,
+      position: media.position,
+      ...pageInfo.read(videoId),
+      cuts: known ? playedCuts.around(hitsInForce(d), media.position) : null,
+      session: known ? state.session : null,
+      revision: known ? state.revision : null,
+      player: {
+        method: d.method,
+        offsetMs: d.offsetMs,
+        playbackRate: media.playbackRate,
+        mode: d.mode,
+        gateAction: d.gate.action,
+        gateReason: d.gate.reason ?? null,
+        status: d.toggle.status,
+        extensionVersion,
+      },
+    };
+  }
+
+  /**
+   * YouTube took the row out: back at once, or a key meant for the note box
+   * would reach the player. At most every 250 ms, in case it insists.
+   */
+  function restoreRow() {
+    if (restoringRow) return;
+    restoringRow = true;
+    setTimeout(() => {
+      restoringRow = false;
+      sync();
+    }, 250);
+    sync();
+  }
+
   /** @param {HTMLVideoElement} video */
   function playNow(video) {
     try {
@@ -376,6 +485,13 @@ export function startContent({
       }
     }
     bound?.gate.apply(d.gate);
+
+    followPlayhead(d);
+    flagControl?.update({
+      page: state.settingsLoaded && state.page.phase === 'watching' ? state.generation : null,
+      on: state.settings.enabled,
+      ad: state.page.adShowing,
+    });
 
     overlay.render(d.overlay, document.querySelector(PLAYER_SELECTOR));
     playerSwitch?.render(d.toggle, document.querySelector(BELOW_SELECTOR));
@@ -497,6 +613,7 @@ export function startContent({
       nudgeTimer = null;
       overlay.destroy();
       playerSwitch?.destroy();
+      flagControl?.destroy();
     },
   };
 }

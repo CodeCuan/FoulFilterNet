@@ -21,10 +21,17 @@
 //   rather than shown beside the new one.
 // - As the overlay: a closed shadow root, styles through the CSSOM with
 //   `important` (a page CSP can refuse a <style> element). Colours are
-//   YouTube's own `--yt-spec-*` custom properties, which inherit through the
-//   shadow boundary and switch with its light and dark themes; the fallbacks
-//   are the light theme's values.
+//   YouTube's own (row-style.js).
 // - The click is stopped from reaching YouTube.
+// - So are the keys, for the whole row (F04). The closed root hides the note
+//   box from YouTube, so `m` typed there would mute the video. Tried on
+//   youtube.com on 2026-12-25: YouTube acts on them as they bubble (an event let
+//   past the host muted, one stopped at it did not, nor was it prevented), so
+//   stopping them at the host is enough and leaves Tab, Enter and typing alone.
+// - `trailing` (the Flag button, F04) comes last, inside the same row, which
+//   wraps where it is narrow. Taking a focused element out of the page drops
+//   its focus, so the row remembers it, and is told at once when YouTube
+//   removes it (`onRemoved`), before the next key could go to the player.
 // - A dot after it shows `toggle.status` (D07): green filtering, amber
 //   catching up after "Play now", blue preparing, red a problem, grey
 //   otherwise. It pulses through the Web Animations API, which, unlike a
@@ -35,13 +42,11 @@
 //   new Hit the filter finds ahead of the playhead, which is noise, and
 //   could give away what is coming.
 
+import { COLOURS, FONT, ringOnFocus, styleOf } from './row-style.js';
 import { countView, statusView, switchView } from './toggle.js';
 
 /**
  * @typedef {{ visible: boolean, enabled: boolean, status?: string, count?: { found: number, played: number, complete: boolean } | null }} SwitchModel
- *
- * @typedef {object} StyledElement
- * @property {{ setProperty(name: string, value: string, priority?: string): void }} style
  */
 
 /** The column under the player on a watch page. */
@@ -50,31 +55,25 @@ export const BELOW_SELECTOR = 'ytd-watch-flexy #below';
 /** The host element's id, for finding (and de-duplicating) it in the page. */
 export const SWITCH_HOST_ID = 'foulfilter-switch';
 
-/**
- * @param {StyledElement} element
- * @param {Record<string, string>} properties
- */
-function styleOf(element, properties) {
-  for (const [name, value] of Object.entries(properties)) {
-    element.style.setProperty(name, value, 'important');
-  }
-}
-
-const TRACK_ON = 'var(--yt-spec-call-to-action, #065fd4)';
-const TRACK_OFF = 'var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.1))';
+const TRACK_ON = COLOURS.accent;
+const TRACK_OFF = COLOURS.outline;
 
 /**
  * @param {object} options
  * @param {Document} options.document
  * @param {(enabled: boolean) => void} options.onToggle  The user asked for this state.
+ * @param {HTMLElement} [options.trailing]  Shown after the count.
+ * @param {() => void} [options.onRemoved]  The page took the row out: render it again.
+ * @param {typeof MutationObserver} [options.MutationObserver]  Needed for `onRemoved`.
  */
-export function createPlayerSwitch({ document, onToggle }) {
+export function createPlayerSwitch({ document, onToggle, trailing, onRemoved, MutationObserver }) {
   const host = document.createElement('div');
   host.id = SWITCH_HOST_ID;
   styleOf(host, {
     display: 'none',
     position: 'static',
     'justify-content': 'flex-start',
+    'flex-wrap': 'wrap',
     'align-items': 'center',
     margin: '0',
     'margin-bottom': '4px',
@@ -93,8 +92,8 @@ export function createPlayerSwitch({ document, onToggle }) {
     padding: '4px 10px',
     'border-radius': '16px',
     background: 'transparent',
-    color: 'var(--yt-spec-text-secondary, #606060)',
-    'font-family': 'Roboto, Arial, sans-serif',
+    color: COLOURS.muted,
+    'font-family': FONT,
     'font-size': '12px',
     'line-height': '18px',
     cursor: 'pointer',
@@ -103,7 +102,7 @@ export function createPlayerSwitch({ document, onToggle }) {
 
   const label = document.createElement('span');
   const state = document.createElement('span');
-  styleOf(state, { 'min-width': '22px', color: 'var(--yt-spec-text-primary, #0f0f0f)', 'font-weight': '500' });
+  styleOf(state, { 'min-width': '22px', color: COLOURS.text, 'font-weight': '500' });
 
   const track = document.createElement('span');
   styleOf(track, {
@@ -123,7 +122,7 @@ export function createPlayerSwitch({ document, onToggle }) {
     width: '12px',
     height: '12px',
     'border-radius': '50%',
-    background: 'var(--yt-spec-static-brand-white, #fff)',
+    background: '#fff',
     'box-shadow': '0 1px 2px rgba(0, 0, 0, 0.4)',
     transition: 'left 0.15s',
   });
@@ -151,9 +150,9 @@ export function createPlayerSwitch({ document, onToggle }) {
     padding: '0 6px',
     'margin-inline-start': '6px',
     'border-radius': '9px',
-    background: 'var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.1))',
-    color: 'var(--yt-spec-text-secondary, #606060)',
-    'font-family': 'Roboto, Arial, sans-serif',
+    background: COLOURS.outline,
+    color: COLOURS.muted,
+    'font-family': FONT,
     'font-size': '11px',
     'line-height': '16px',
     'font-variant-numeric': 'tabular-nums',
@@ -161,7 +160,50 @@ export function createPlayerSwitch({ document, onToggle }) {
     cursor: 'default',
     'user-select': 'none',
   });
-  root.append(button, dot, count);
+  root.append(button, dot, count, ...(trailing ? [trailing] : []));
+  ringOnFocus(button);
+
+  for (const type of ['keydown', 'keypress', 'keyup']) host.addEventListener(type, (event) => event.stopPropagation());
+
+  /** What has the focus, or had it when the page took or moved the row. @type {any} */
+  let focused = null;
+  host.addEventListener('focusin', () => {
+    focused = root.activeElement;
+  });
+  // Only the user forgets it: by going to another element, or by pressing the
+  // mouse elsewhere. The focus also ends when the page moves the row, or
+  // anything around it, and then nothing takes it.
+  host.addEventListener('focusout', (event) => {
+    if (/** @type {FocusEvent} */ (event).relatedTarget) focused = null;
+  });
+  /** @param {Event} event */
+  const pressedElsewhere = (event) => {
+    if (event.target !== host) focused = null;
+  };
+  document.addEventListener?.('pointerdown', pressedElsewhere, true);
+
+  /** After a move, unless something else has taken the focus since, or it was on a part now hidden. */
+  function giveFocusBack() {
+    if (focused === null || root.activeElement || !host.isConnected) return;
+    if (focused.getClientRects?.().length === 0) focused = null;
+    else if (!document.activeElement || document.activeElement === document.body) focused.focus({ preventScroll: true });
+  }
+
+  const removal =
+    onRemoved && MutationObserver
+      ? new MutationObserver(() => {
+          if (destroyed) return;
+          if (!host.isConnected) onRemoved();
+          else giveFocusBack();
+        })
+      : null;
+
+  /** @param {Element} container */
+  function putInto(container) {
+    container.prepend(host);
+    removal?.disconnect();
+    removal?.observe(container, { childList: true });
+  }
 
   /** What the pill shows, as text and title; empty while hidden. */
   let shownCount = '';
@@ -243,7 +285,8 @@ export function createPlayerSwitch({ document, onToggle }) {
       }
       const stale = document.getElementById?.(SWITCH_HOST_ID);
       if (stale && stale !== host) stale.remove();
-      if (host.parentNode !== container) container.prepend(host);
+      if (host.parentNode !== container) putInto(container);
+      giveFocusBack();
       // render runs on every timeupdate: touch the styles only on a change.
       const on = model?.enabled !== false;
       if (on !== enabled) show(on);
@@ -262,6 +305,8 @@ export function createPlayerSwitch({ document, onToggle }) {
       destroyed = true;
       button.removeEventListener('click', onClick);
       pulse?.cancel();
+      removal?.disconnect();
+      document.removeEventListener?.('pointerdown', pressedElsewhere, true);
       host.remove();
     },
   };

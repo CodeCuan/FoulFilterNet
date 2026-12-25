@@ -4,6 +4,7 @@
 // value - `{ ok: true, ... }` or `{ ok: false, error }` - and never rejects,
 // so the service worker can pass the answer straight back to the page.
 
+import { FLAG_NOTE_MAX, isFlagId } from './protocol.js';
 import { isVideoId } from './video-id.js';
 
 /**
@@ -59,6 +60,7 @@ import { isVideoId } from './video-id.js';
  * @typedef {{ ok: true, view: WatchView } | Failure} ViewResult
  * @typedef {{ ok: true, cancelled: boolean } | Failure} CancelResult
  * @typedef {{ ok: true, config: ServerConfig } | Failure} ConfigResult
+ * @typedef {{ ok: true, flag: { id: string } } | Failure} FlagResult
  *
  * @typedef {object} VideoArgs
  * @property {string} provider  `youtube`.
@@ -72,6 +74,18 @@ import { isVideoId } from './video-id.js';
  */
 
 export const DEFAULT_TIMEOUT_MS = 3000;
+
+/**
+ * How long a flag or its note may take, ms. The service answers only once the
+ * record is flushed to disk, after reading the saved Transcript, and a sleeping
+ * disk can take several seconds to wake. Nothing is waiting behind it, as a
+ * heartbeat is, and a wrong "Not saved" costs the viewer more than the wait.
+ * Well under the 30 s after which Chrome stops a worker that has not answered.
+ */
+export const FLAG_TIMEOUT_MS = 10000;
+
+/** The largest body the service takes for a flag, bytes. */
+export const FLAG_BODY_MAX = 64 * 1024;
 
 /** @type {readonly WatchState[]} */
 export const WATCH_STATES = Object.freeze([
@@ -111,15 +125,16 @@ export function createApiClient({
    * @param {string} method
    * @param {string} path
    * @param {unknown} [body]
+   * @param {number} [within]  This request's own timeout, ms.
    * @returns {Promise<{ ok: true, status: number, text: string } | Failure>}
    */
-  async function send(method, path, body) {
+  async function send(method, path, body, within = timeoutMs) {
     const controller = new AbortController();
     let timedOut = false;
     const timer = startTimer(() => {
       timedOut = true;
       controller.abort();
-    }, timeoutMs);
+    }, within);
 
     /** @type {RequestInit} */
     const init = { method, headers: { Accept: 'application/json' }, signal: controller.signal };
@@ -135,7 +150,7 @@ export function createApiClient({
         response = await fetch(`${base}${path}`, init);
       } catch (error) {
         return timedOut || isAbort(error)
-          ? failure('timeout', { detail: `No answer from ${base} within ${timeoutMs} ms.` })
+          ? failure('timeout', { detail: `No answer from ${base} within ${within} ms.` })
           : failure('unreachable', { detail: `Could not reach ${base}: ${messageOf(error)}` });
       }
 
@@ -144,7 +159,7 @@ export function createApiClient({
         text = await response.text();
       } catch (error) {
         return timedOut || isAbort(error)
-          ? failure('timeout', { detail: `No answer from ${base} within ${timeoutMs} ms.` })
+          ? failure('timeout', { detail: `No answer from ${base} within ${within} ms.` })
           : failure('bad_response', { status: response.status, detail: `Could not read the answer: ${messageOf(error)}` });
       }
 
@@ -163,10 +178,11 @@ export function createApiClient({
    * @param {string} path
    * @param {unknown} body
    * @param {(json: unknown) => T | null} parse
+   * @param {number} [within]
    * @returns {Promise<{ ok: true, value: T } | Failure>}
    */
-  async function sendForJson(method, path, body, parse) {
-    const answer = await send(method, path, body);
+  async function sendForJson(method, path, body, parse, within) {
+    const answer = await send(method, path, body, within);
     if (!answer.ok) {
       return answer;
     }
@@ -244,7 +260,94 @@ export function createApiClient({
     return result.ok ? { ok: true, config: result.value } : result;
   }
 
-  return { heartbeat, get, cancel, config, serverUrl: base, timeoutMs };
+  /**
+   * `POST /flags` (F01). The same `requestId` again gives the flag it made the
+   * first time, so a request that timed out can be sent again. Unknown members
+   * are a 400: `cuts`, `session` and `revision` are left out, not sent as
+   * null, when unknown.
+   *
+   * @param {Omit<import('./protocol.js').FlagMessage, 'type'>} args
+   * @returns {Promise<FlagResult>}
+   */
+  async function flag(args) {
+    const problem = checkVideo(args) ?? checkPosition(args?.position);
+    if (problem) {
+      return failure('invalid_request', { detail: problem });
+    }
+    const { player, cuts } = args;
+    const body = {
+      request_id: args.requestId,
+      provider: args.provider,
+      video_id: args.videoId,
+      position: args.position,
+      kind: args.kind,
+      ...known({ title: args.title, channel: args.channel }),
+      ...(cuts ? { cuts, ...known({ session: args.session, revision: args.revision }) } : {}),
+      ...(player
+        ? {
+            player: known({
+              method: player.method,
+              offset_ms: player.offsetMs,
+              playback_rate: player.playbackRate,
+              mode: player.mode,
+              gate_action: player.gateAction,
+              gate_reason: player.gateReason,
+              status: player.status,
+              extension_version: player.extensionVersion,
+            }),
+          }
+        : {}),
+    };
+    if (new TextEncoder().encode(JSON.stringify(body)).length > FLAG_BODY_MAX) {
+      return failure('invalid_request', { detail: 'The flag is too large to send.' });
+    }
+    return asFlag(await sendForJson('POST', '/flags', body, parseFlag, FLAG_TIMEOUT_MS));
+  }
+
+  /**
+   * `PATCH /flags/{id}`: the note, `''` clearing it.
+   *
+   * @param {{ id: string, note: string }} args
+   * @returns {Promise<FlagResult>}
+   */
+  async function flagNote(args) {
+    if (!isFlagId(args?.id)) {
+      return failure('invalid_request', { detail: 'id must be a flag id the service sent.' });
+    }
+    if (typeof args.note !== 'string' || args.note.length > FLAG_NOTE_MAX) {
+      return failure('invalid_request', { detail: `A note can be at most ${FLAG_NOTE_MAX} characters.` });
+    }
+    return asFlag(await sendForJson('PATCH', `/flags/${args.id}`, { note: args.note }, parseFlag, FLAG_TIMEOUT_MS));
+  }
+
+  return { heartbeat, get, cancel, config, flag, flagNote, serverUrl: base, timeoutMs };
+}
+
+/**
+ * The part of a flag the row needs: its id, which goes into the review link.
+ *
+ * @param {unknown} json
+ * @returns {{ id: string } | null}
+ */
+function parseFlag(json) {
+  return isObject(json) && isFlagId(json.id) ? { id: json.id } : null;
+}
+
+/**
+ * @param {{ ok: true, value: { id: string } } | Failure} result
+ * @returns {FlagResult}
+ */
+function asFlag(result) {
+  return result.ok ? { ok: true, flag: result.value } : result;
+}
+
+/**
+ * The members that have a value.
+ *
+ * @param {Record<string, unknown>} members
+ */
+function known(members) {
+  return Object.fromEntries(Object.entries(members).filter(([, value]) => hasValue(value)));
 }
 
 /**
