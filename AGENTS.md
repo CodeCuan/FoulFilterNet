@@ -62,7 +62,8 @@ environment variable:
 | `RUN_WEB_TESTS=1` | Tests that fetch from the network (yt-dlp). |
 | `RUN_LIVE_LLM_TESTS=1` | Smart Cut against a real LLM endpoint. |
 
-The extension's tests are Node's own runner: `cd extension && npm test`.
+The extension's tests are Node's own runner: `cd extension && npm test`. So are the
+review page's (`wwwroot/review*.js`): `cd tests/review-page && npm test`.
 
 ## Running it
 

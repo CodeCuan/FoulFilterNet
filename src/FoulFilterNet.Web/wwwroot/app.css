@@ -22,6 +22,7 @@ body {
 header { padding: 24px 32px 8px; }
 header h1 { margin: 0; font-size: 26px; letter-spacing: .5px; }
 .sub { margin: 4px 0 0; color: var(--muted); }
+a { color: var(--accent); }
 
 main { max-width: 980px; margin: 16px auto 64px; padding: 0 24px; }
 

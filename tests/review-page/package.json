@@ -1,0 +1,10 @@
+{
+  "name": "foulfilter-review-page-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tests of the review page in src/FoulFilterNet.Web/wwwroot. Plain Node; no dependencies.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  }
+}

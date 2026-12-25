@@ -174,7 +174,31 @@ empties `uploads/` and `scratch/`; the rest are kept.
 50 s of the video's audio (`<id>.flac`) each, and `manifest.json`, the reviewed
 ones as a test set for the evaluator. They say what you watch and hold other
 people's audio, so they never leave this folder, and stay until you delete them
-(`DELETE /flags/<id>`). See [docs/09-flag-review-plan.md](docs/09-flag-review-plan.md).
+on the review page. See [docs/09-flag-review-plan.md](docs/09-flag-review-plan.md).
+
+#### Reviewing flags
+
+Open `http://localhost:8000/review`, or follow the link on the upload page. The flags
+still to review come first; `/review#<id>` opens one directly.
+
+1. **Listen.** *Play* plays the stretch being judged (5 s before the flag to 2 s after;
+   drag its grey edges to change it) as the original, as it is cut today, or as you have
+   marked it. Click the waveform to move the playhead, drag across it to select, and use
+   the mouse wheel to zoom.
+2. **Judge each cut** in the stretch: *Fine*, *Right swear, cut too long or short*, or
+   *Not a swear*. The first two mark the swear where the filter heard it.
+3. **Put the green edges where the swear really is.** Drag them, type a time, nudge a
+   focused edge with the arrow keys (10 ms, or 1 ms with Shift), or press `[` and `]` at
+   the playhead. *Play edge* plays 0.3 s either side of one. An edge the filter placed is
+   dashed until you move or accept it, and saving waits for that. *Add a missed swear*
+   marks one that was never cut.
+4. **Save.** That says every swear in the stretch is marked. The page lists whatever still
+   stops it. Space plays and pauses, Delete removes the selected swear, Ctrl+Z undoes.
+
+*Stayed silent, but no cut here* is for sound that went away with no cut to blame. A
+swear that is not on your Bad Words List is kept but not scored. The note is saved on its
+own. *Everything recorded with this flag* shows the player's state, the settings and what
+the filter heard, and copies it as JSON for a bug report.
 
 A web video watched part way keeps two things until it is finished, so coming
 back to it — after the tab was closed, the session timed out, or the server
@@ -767,6 +791,13 @@ The Chrome extension has its own tests, which need only Node 22 or later:
 
 ```powershell
 cd extension
+npm test
+```
+
+So does the review page:
+
+```powershell
+cd tests/review-page
 npm test
 ```
 

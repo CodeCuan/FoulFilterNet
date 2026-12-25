@@ -2,9 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Titles, channels and notes here come from web pages. They are only ever set as
+         text; this is the second lock. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:" />
     <title>FoulFilter review</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/static/app.css" />
+    <link rel="stylesheet" href="/static/review.css" />
   </head>
-  <body>
-    <p>The review page is not built yet (F03). Flags are saved and kept until it is.</p>
+  <body class="review">
+    <div id="review"><noscript>The review page needs JavaScript.</noscript></div>
+    <script type="module" src="/static/review.js"></script>
   </body>
 </html>

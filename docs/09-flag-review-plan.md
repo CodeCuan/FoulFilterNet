@@ -164,8 +164,9 @@ ones. A `good` verdict on a neighbouring cut is the only ordinary case it holds.
 
 ## Review page (F03)
 
-`wwwroot/review.html`, `review.js`, and `review-model.js` (pure: selection, dragging,
-snapping, validation, time mapping; tested with Node's runner). No dependencies.
+`wwwroot/review.html`, `review.css`, `review.js`, `review-player.js` (Web Audio), and
+`review-model.js` (pure: selection, dragging, snapping, validation, time mapping). Tested
+with Node's runner in `tests/review-page`. No dependencies.
 Mockup: [mockups/09-review.html](mockups/09-review.html).
 
 - Web Audio decodes the clip once; the waveform is drawn from the samples.
@@ -176,6 +177,8 @@ Mockup: [mockups/09-review.html](mockups/09-review.html).
 - The words Whisper heard are printed under the waveform at their times.
 - Keys: space plays, `[` and `]` set the edge at the playhead, delete removes - none
   of them while a text field has focus. Each edge is a focusable `role="slider"`.
+- The region splits no cut and holds every marked swear: an edge dropped inside a cut goes
+  to the cut's nearer side.
 - Mouse wheel zooms around the pointer; the buttons do the same for the keyboard.
 
 ## YouTube button (F04)
