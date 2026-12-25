@@ -142,9 +142,21 @@ writes, list, delete, manifest), `FlagCapture` (a hosted worker).
 
 ## Evaluator (F02)
 
-A fixture may carry an optional `"scored": [from, to]`. Reports whose midpoint is
-outside it are ignored, and only censored time inside it is counted. Absent, nothing
-changes: both checked-in manifests must score exactly as before.
+A fixture may carry an optional `"scored": [from, to]`. Absent, nothing changes: both
+checked-in manifests must score exactly as before. With it:
+
+- A report whose midpoint is outside (the edges count as inside) is ignored, neither
+  found nor false positive, **unless it is paired with a marked swear its cut
+  overlaps**. The merger can fuse a marked swear's cut with an unjudged one beyond the
+  edge, which moves the midpoint out; that swear was still cut. "Its cut" is the report
+  with the padding still to come, so raw words and final hits are judged alike.
+- Overlap, not the usual 1 s match window: an unjudged swear just past the edge must
+  not stand in for a missed one just inside it.
+- Censored time is whatever falls inside the region, an ignored report's tail included.
+- A region that is not two finite numbers with `from < to`, `null` included, or a hit
+  not inside it, is an `InvalidDataException` naming the file. Scoring the whole clip
+  instead would count every unjudged swear as a false positive.
+- The JSON report adds `scored` and `ignored` to such a fixture, and to no other.
 
 **Reading the scores.** Flagged clips are mostly failures, by selection. Compare runs
 on this set with each other; never compare its rates with the crosstalk or original

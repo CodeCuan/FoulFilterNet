@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using FoulFilterNet.Domain;
 
 namespace FoulFilterNet.Evaluation;
@@ -15,7 +16,28 @@ public sealed record FixtureTruth(
     string Kind,
     double Duration,
     IReadOnlyList<PlantedSpan> Spans
-);
+)
+{
+    /// <summary>The only stretch the ground truth speaks for; null for the whole file.</summary>
+    public ScoredRegion? Scored { get; init; }
+}
+
+/// <summary>
+/// The stretch of a fixture its ground truth speaks for, in seconds. A reviewed
+/// flag is marked over a few seconds of a longer clip, and nothing is claimed
+/// about the rest: a swear out there may be real and simply unmarked.
+/// </summary>
+public sealed record ScoredRegion(double From, double To)
+{
+    /// <summary>Whether <paramref name="report"/>'s midpoint is inside, either edge included.</summary>
+    public bool HoldsTheMiddleOf(Hit report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        var middle = (report.Start + report.End) / 2;
+        return middle >= From && middle <= To;
+    }
+}
 
 /// <summary>How a list of reported spans is compared with the ground truth.</summary>
 public sealed record ScoringRules
@@ -107,7 +129,19 @@ public sealed record FixtureScore(
     IReadOnlyList<Hit> Reported,
     IReadOnlyList<Hit> FalsePositives,
     IReadOnlyList<Hit> ExpectedFalsePositives
-);
+)
+{
+    /// <summary>The fixture's <see cref="ScoredRegion"/>; null, and absent from the JSON, without one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScoredRegion? Scored { get; init; }
+
+    /// <summary>
+    /// Reports set aside as outside <see cref="Scored"/>, in none of the other
+    /// lists; null, and absent from the JSON, when there is no region.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Hit>? Ignored { get; init; }
+}
 
 /// <summary>
 /// Compares a list of reported spans with a fixture's ground truth. Pure: no
@@ -127,6 +161,12 @@ public sealed record FixtureScore(
 /// A report can be claimed once per phrase it carries. A raw hit carries one;
 /// a window the merger fused carries every phrase joined into it with <c>+</c>,
 /// because it really does cover each of those plants.
+/// </para>
+/// <para>
+/// With a <see cref="ScoredRegion"/>, a report whose midpoint is outside it is
+/// ignored, unless it is paired with a planted span its cut overlaps. Such a
+/// report counts like any other: the merger can fuse a marked swear's cut with an
+/// unjudged one beyond the edge, which moves the midpoint out and is not a miss.
 /// </para>
 /// </remarks>
 public static class BoundaryScorer
@@ -153,6 +193,7 @@ public static class BoundaryScorer
                 if (
                     carried[r].ContainsKey(phrase)
                     && Gap(spans[s], reported[r]) <= rules.MatchWindowSeconds
+                    && MaySpeakFor(spans[s], reported[r], fixture.Scored, rules)
                 )
                 {
                     var distance =
@@ -192,10 +233,23 @@ public static class BoundaryScorer
                 : new SpanScore(spans[s], null, null, null, null, null, false, false);
         }
 
+        var kept = new List<Hit>();
+        var ignored = new List<Hit>();
         var falsePositives = new List<Hit>();
         var expected = new List<Hit>();
         for (var r = 0; r < reported.Count; r++)
         {
+            if (
+                claimedBy[r].Count == 0
+                && fixture.Scored is { } region
+                && !region.HoldsTheMiddleOf(reported[r])
+            )
+            {
+                ignored.Add(reported[r]);
+                continue;
+            }
+
+            kept.Add(reported[r]);
             if (claimedBy[r].Exists(s => spans[s].IsProfanity))
             {
                 continue;
@@ -208,7 +262,32 @@ public static class BoundaryScorer
             }
         }
 
-        return new FixtureScore(fixture.File, scores, reported, falsePositives, expected);
+        return new FixtureScore(fixture.File, scores, kept, falsePositives, expected)
+        {
+            Scored = fixture.Scored,
+            Ignored = fixture.Scored is null ? null : ignored,
+        };
+    }
+
+    /// <summary>
+    /// Whether a report may be paired with a span at all. One centred outside the
+    /// region must reach the span with the cut it makes: being merely near is how
+    /// an unjudged swear beyond the edge would hide a missed one inside it.
+    /// </summary>
+    private static bool MaySpeakFor(
+        PlantedSpan planted,
+        Hit report,
+        ScoredRegion? region,
+        ScoringRules rules
+    )
+    {
+        if (region is null || region.HoldsTheMiddleOf(report))
+        {
+            return true;
+        }
+
+        var (start, end) = rules.PaddingStillToApply.Widen(report.Phrase, report.Start, report.End);
+        return start < planted.End && end > planted.Start;
     }
 
     private static SpanScore Measure(PlantedSpan planted, Hit report, ScoringRules rules)

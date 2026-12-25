@@ -664,6 +664,22 @@ later run to be diffed against. By default the Bad Words List is exactly the
 manifest's phrases and the transcript cache is `<work>/transcripts`, so a fresh
 `--work` always transcribes. Like the CLI it never downloads weights.
 
+The flags you have reviewed are a second test set, on real audio. Score them with
+your own list, as a job would match it:
+
+```powershell
+$data = "$env:LOCALAPPDATA\FoulFilterNet"
+dotnet run -c Release --project src/FoulFilterNet.Evaluation -- `
+  --manifest $data\flags\manifest.json --bad-words $data\bad_words.txt `
+  --innocent none.mp3 --work $env:TEMP\ff-flags
+```
+
+Each of its fixtures has a `"scored": [from, to]`, the seconds the review speaks for.
+Reports centred outside it are ignored unless their cut overlaps a marked swear, and
+only censored time inside it is counted. **Compare this set only with itself**, one run
+against another: you flag what went wrong, so it is mostly failures, and its rates say
+nothing beside the generated fixtures'.
+
 ## Configuration
 
 [`src/FoulFilterNet.Web/appsettings.json`](src/FoulFilterNet.Web/appsettings.json)

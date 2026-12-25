@@ -68,7 +68,9 @@ public sealed record ScoreCard
     /// <summary>
     /// Seconds of audio the reports would silence once the padding still to
     /// apply is added: the union of each fixture's windows, clamped at zero,
-    /// summed over fixtures. For final hits, what a job actually censors.
+    /// summed over fixtures. For final hits, what a job actually censors. In a
+    /// fixture with a <see cref="ScoredRegion"/>, only the part inside it, ignored
+    /// reports reaching in included.
     /// </summary>
     public double CensoredSeconds { get; init; }
 
@@ -113,17 +115,29 @@ public sealed record ScoreCard
             WorstStartMargin = Min(detected.Select(s => s.StartMargin!.Value)),
             WorstEndMargin = Min(detected.Select(s => s.EndMargin!.Value)),
             CensoredSeconds = Times.Round(
-                fixtures.Sum(f => Censored(f.Reported, rules.PaddingStillToApply))
+                fixtures.Sum(f =>
+                    Censored(
+                        [.. f.Reported, .. f.Ignored ?? []],
+                        rules.PaddingStillToApply,
+                        f.Scored
+                    )
+                )
             ),
         };
     }
 
-    /// <summary>The length of the union of <paramref name="reported"/>, each widened by <paramref name="padding"/>.</summary>
-    private static double Censored(IReadOnlyList<Hit> reported, CutPadding padding)
+    /// <summary>The length of the union of <paramref name="reported"/>, each widened by <paramref name="padding"/>, inside <paramref name="region"/>.</summary>
+    private static double Censored(
+        IReadOnlyList<Hit> reported,
+        CutPadding padding,
+        ScoredRegion? region
+    )
     {
+        var earliest = Math.Max(0.0, region?.From ?? 0.0);
+        var latest = region?.To ?? double.PositiveInfinity;
         var windows = reported
             .Select(hit => padding.Widen(hit.Phrase, hit.Start, hit.End))
-            .Select(w => (Start: Math.Max(0.0, w.Start), w.End))
+            .Select(w => (Start: Math.Max(earliest, w.Start), End: Math.Min(latest, w.End)))
             .Where(w => w.End > w.Start)
             .OrderBy(w => w.Start)
             .ToList();

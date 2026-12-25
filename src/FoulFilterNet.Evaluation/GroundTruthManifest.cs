@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using FoulFilterNet.Domain;
 
@@ -78,12 +79,65 @@ public static class GroundTruthManifest
                         : 0.0,
                     spans
                 )
+                {
+                    Scored = Scored(fixture, file, spans),
+                }
             );
         }
 
         return fixtures;
     }
 
+    /// <summary>
+    /// The fixture's optional <c>"scored": [from, to]</c>. Anything there but a
+    /// usable region stops the run: falling back to the whole file would score
+    /// every unjudged swear as a false positive, and a planted span outside the
+    /// region contradicts it.
+    /// </summary>
+    private static ScoredRegion? Scored(
+        JsonElement fixture,
+        string file,
+        IReadOnlyList<PlantedSpan> spans
+    )
+    {
+        if (!fixture.TryGetProperty("scored", out var scored))
+        {
+            return null;
+        }
+
+        if (
+            scored.ValueKind is not JsonValueKind.Array
+            || scored.GetArrayLength() != 2
+            || scored.EnumerateArray().Any(edge => edge.ValueKind is not JsonValueKind.Number)
+            || !scored[0].TryGetDouble(out var from)
+            || !scored[1].TryGetDouble(out var to)
+            || !double.IsFinite(from)
+            || !double.IsFinite(to)
+            || from >= to
+        )
+        {
+            throw new InvalidDataException(
+                $"{file}: \"scored\" must be [from, to] in seconds with from before to, not {scored.GetRawText()}."
+            );
+        }
+
+        foreach (var span in spans)
+        {
+            if (span.Start < from || span.End > to)
+            {
+                throw new InvalidDataException(
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{file}: the hit at {span.Start} to {span.End} s is not inside \"scored\", {from} to {to} s."
+                    )
+                );
+            }
+        }
+
+        return new ScoredRegion(from, to);
+    }
+
+    /// <exception cref="InvalidDataException">A fixture has no file name, or an unusable <c>scored</c>.</exception>
     public static IReadOnlyList<FixtureTruth> Load(
         string path,
         IEnumerable<string> innocentFixtures
