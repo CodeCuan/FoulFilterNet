@@ -1,6 +1,7 @@
 using FoulFilterNet.Jobs;
 using FoulFilterNet.Watch;
 using FoulFilterNet.Web.Contracts;
+using FoulFilterNet.Web.Flags;
 
 namespace FoulFilterNet.Web.Endpoints;
 
@@ -46,11 +47,11 @@ public static class ActivityEndpoints
 
         app.MapGet(
             "/activity",
-            (JobManager jobs, WatchSessionManager watch) =>
+            (JobManager jobs, WatchSessionManager watch, FlagStore flags) =>
                 Results.Ok(
                     new ActivityView(
                         clock.LastRequestUtc.UtcDateTime,
-                        IsBusy(jobs) || watch.IsWorking
+                        IsBusy(jobs) || watch.IsWorking || flags.HasPending
                     )
                 )
         );

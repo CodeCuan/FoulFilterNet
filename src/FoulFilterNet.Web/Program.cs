@@ -10,6 +10,7 @@ using FoulFilterNet.Transcription;
 using FoulFilterNet.Watch;
 using FoulFilterNet.Web;
 using FoulFilterNet.Web.Endpoints;
+using FoulFilterNet.Web.Flags;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
@@ -185,6 +186,20 @@ builder
         }
     );
 
+// Flags (docs/09-flag-review-plan.md): what the viewer said was missed or wrongly
+// cut, with the audio around it, kept under the data root until they delete it.
+// The worker is one singleton, so an endpoint can wake the instance the host runs;
+// it is registered after StorageHousekeeping, which empties the scratch it uses.
+builder.Services.AddSingleton<IAudioClipper, FFmpegAudioClipper>();
+builder.Services.AddSingleton(provider => new FlagStore(
+    provider.GetRequiredService<IOptions<StorageOptions>>().Value.FlagDirectory,
+    provider.GetRequiredService<ILogger<FlagStore>>()
+));
+builder.Services.AddSingleton<FlagAnalyst>();
+builder.Services.AddSingleton<FlagAudio>();
+builder.Services.AddSingleton<FlagCapture>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<FlagCapture>());
+
 // A crash trace, when a path is configured (Diagnostics:CrashTracePath, or the
 // FFN_CRASH_TRACE variable). Off otherwise, and registered before the host is
 // built so the heartbeat can see whether it is on. whisper.cpp can end this
@@ -239,6 +254,7 @@ app.MapJobEndpoints();
 app.MapConfigEndpoint();
 app.MapEventEndpoint();
 app.MapWatchEndpoints();
+app.MapFlagEndpoints();
 app.MapDevHarness(devFiles);
 
 app.Run();

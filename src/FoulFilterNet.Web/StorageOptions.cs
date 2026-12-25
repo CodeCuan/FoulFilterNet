@@ -60,6 +60,12 @@ public sealed class StorageOptions
     public string ResolvedTranscriptDirectory =>
         DataLocations.TranscriptDirectory(DataDirectory, TranscriptDirectory);
 
+    /// <summary>
+    /// What the viewer flagged: other people's audio, and what was watched. Survives
+    /// restarts; only the user deletes from it.
+    /// </summary>
+    public string FlagDirectory => Path.Combine(DataDirectory, "flags");
+
     /// <summary><see cref="MaxUploadMegabytes"/> as the byte count the writer enforces.</summary>
     public long MaxUploadBytes => (long)MaxUploadMegabytes * (1L << 20);
 }

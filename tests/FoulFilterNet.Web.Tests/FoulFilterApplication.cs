@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using FoulFilterNet.Domain;
 using FoulFilterNet.Domain.Abstractions;
+using FoulFilterNet.Media;
 using FoulFilterNet.Sources;
 using FoulFilterNet.Transcription;
 using Microsoft.AspNetCore.Hosting;
@@ -24,16 +25,23 @@ namespace FoulFilterNet.Web.Tests;
 /// </summary>
 internal sealed class FoulFilterApplication(
     int maxUploadMegabytes = 4096,
-    TimeProvider? time = null
+    TimeProvider? time = null,
+    TempDirectory? data = null
 ) : WebApplicationFactory<Program>
 {
-    private readonly TempDirectory _data = new();
+    // A directory passed in is the caller's to delete: how a test restarts the host.
+    private readonly TempDirectory _data = data ?? new();
 
     public StubMediaPipeline Pipeline { get; } = new();
 
     public StubWebAudioSource WebAudio { get; } = new();
 
     public StubWhisperEngine Engine { get; } = new();
+
+    /// <summary>FFprobe and the clip cutter, for flags (F01).</summary>
+    public StubAudioFiles AudioFiles { get; } = new();
+
+    public string FlagDirectory => Path.Combine(_data.Path, "flags");
 
     public string TranscriptDirectory => Path.Combine(_data.Path, "transcripts");
 
@@ -66,6 +74,10 @@ internal sealed class FoulFilterApplication(
             services.AddSingleton<IAudioPreparer>(new StubAudioPreparer());
             services.RemoveAll<IWhisperEngine>();
             services.AddSingleton<IWhisperEngine>(Engine);
+            services.RemoveAll<IMediaProber>();
+            services.AddSingleton<IMediaProber>(AudioFiles);
+            services.RemoveAll<IAudioClipper>();
+            services.AddSingleton<IAudioClipper>(AudioFiles);
 
             // Opt-in: a frozen clock would also freeze Watch's waits and expiry.
             if (time is not null)
@@ -80,7 +92,7 @@ internal sealed class FoulFilterApplication(
     {
         base.Dispose(disposing);
 
-        if (disposing)
+        if (disposing && data is null)
         {
             _data.Dispose();
         }

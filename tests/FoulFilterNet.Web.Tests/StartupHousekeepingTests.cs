@@ -210,3 +210,28 @@ public class WhenTheHostStartsWithFilesFromALastRun : IDisposable
         GC.SuppressFinalize(this);
     }
 }
+
+/// <summary>Flags are the user's own evidence: a restart never touches them (F01).</summary>
+public sealed class WhenStartingOverSavedFlags : IDisposable
+{
+    private readonly TempDirectory _data = new();
+    private readonly StorageOptions _options;
+    private readonly string _flag;
+
+    public WhenStartingOverSavedFlags()
+    {
+        _options = new StorageOptions { DataDirectory = _data.Path };
+        StorageHousekeeping.Prepare(_options);
+        _flag = Path.Combine(_options.FlagDirectory, "20261225-000000-00000001.json");
+        File.WriteAllText(_flag, "{}");
+        StorageHousekeeping.Prepare(_options);
+    }
+
+    [Fact]
+    public void MakesTheirFolder() => Directory.Exists(_options.FlagDirectory).ShouldBeTrue();
+
+    [Fact]
+    public void KeepsThem() => File.Exists(_flag).ShouldBeTrue();
+
+    public void Dispose() => _data.Dispose();
+}

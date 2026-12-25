@@ -12,7 +12,7 @@ namespace FoulFilterNet.Web.Contracts;
 /// The last request other than <c>/health</c> and <c>/activity</c>, or
 /// startup. A <see cref="DateTimeKind.Utc"/> value, so it is written with a Z.
 /// </param>
-/// <param name="Busy">A job is queued or running, or a Watch Session is working.</param>
+/// <param name="Busy">A job is queued or running, a Watch Session is working, or a flag waits for its audio.</param>
 public sealed record ActivityView(
     [property: JsonPropertyName("lastRequestUtc")] DateTime LastRequestUtc,
     [property: JsonPropertyName("busy")] bool Busy

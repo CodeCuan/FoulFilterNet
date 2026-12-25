@@ -203,6 +203,18 @@ Rendering the Censor Method at playback time by automating the page's audio, as
 opposed to rendering a file. Only `silence` and `bleep` exist here. `remove`
 falls back to `silence`, as it already does for video (ADR-0004).
 
+**Flag**:
+A moment in a Web Video the viewer said was censored wrongly (`missed` or
+`bad_cut`), saved with what the player and the server knew then, and the **clip**
+around it: the two transcription windows that heard it. Reviewed, it says where the
+real swears are ([09-flag-review-plan.md](docs/09-flag-review-plan.md)).
+_Avoid_: report (an evaluator's report is a Hit it was given)
+
+**Scored Region**:
+The stretch of a Flag's clip its review speaks for: every cut touching it has a
+verdict and every swear in it is marked. Nothing is claimed outside it. By default
+5 s before the flag to 2 s after, grown to hold any cut it touches whole.
+
 ## What the .NET design changed
 
 ### Speech recognition: Whisper.net instead of the hybrid

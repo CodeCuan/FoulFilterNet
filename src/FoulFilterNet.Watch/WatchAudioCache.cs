@@ -134,6 +134,43 @@ public sealed partial class WatchAudioCache
         return entry.ToWebAudio(video, Path.Combine(folder, entry.FileName));
     }
 
+    /// <summary>
+    /// Copy <paramref name="video"/>'s kept audio into <paramref name="directory"/>,
+    /// for a use that is not a Watch Session (a flag's clip, F01). Null when nothing
+    /// trustworthy is kept or it cannot be copied. The entry is only read: unlike
+    /// <see cref="TryOpen"/> this neither marks it used nor deletes one that
+    /// looks wrong, so it can run beside the session that owns it. Copied under
+    /// the lock deletes take, so the file cannot go halfway through.
+    /// </summary>
+    public WebAudio? TryCopyTo(VideoRef video, string directory)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+
+        var folder = EntryFolder(video);
+        lock (_gate)
+        {
+            if (ReadValid(folder, video) is not { } entry)
+            {
+                return null;
+            }
+
+            var copy = Path.Combine(directory, entry.FileName);
+            try
+            {
+                Directory.CreateDirectory(directory);
+                File.Copy(Path.Combine(folder, entry.FileName), copy, overwrite: true);
+                return entry.ToWebAudio(video, copy);
+            }
+            catch (Exception exception)
+                when (exception is IOException or UnauthorizedAccessException)
+            {
+                LogCopyFailed(exception, video.Key);
+                return null;
+            }
+        }
+    }
+
     /// <summary>When <paramref name="video"/>'s kept audio was last used; null when none is kept.</summary>
     public DateTimeOffset? LastUsed(VideoRef video)
     {
@@ -510,6 +547,9 @@ public sealed partial class WatchAudioCache
         Message = "Kept audio for {Key} could not be marked as used"
     )]
     private partial void LogTouchFailed(Exception exception, string key);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Kept audio for {Key} could not be copied")]
+    private partial void LogCopyFailed(Exception exception, string key);
 
     [LoggerMessage(
         Level = LogLevel.Information,

@@ -257,6 +257,14 @@ public sealed class WatchSessionManager : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
+    /// Copy <paramref name="video"/>'s kept download into
+    /// <paramref name="directory"/> without disturbing it
+    /// (<see cref="WatchAudioCache.TryCopyTo"/>); null when none is kept.
+    /// </summary>
+    public WebAudio? TryCopyAudioTo(VideoRef video, string directory) =>
+        _services.AudioCache?.TryCopyTo(video, directory);
+
+    /// <summary>
     /// Cancel <paramref name="video"/>'s session and drop it. False when there
     /// was none. The work stops and cleans up in the background; the next
     /// heartbeat starts a new session.

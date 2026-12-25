@@ -38,8 +38,9 @@ public sealed class StorageHousekeeping(
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
-    /// Creates all four data directories, then empties <c>uploads/</c> and
-    /// <c>scratch/</c>, leaving <c>outputs/</c> and the transcript cache alone.
+    /// Creates all five data directories, then empties <c>uploads/</c> and
+    /// <c>scratch/</c>, leaving <c>outputs/</c>, the transcript cache and
+    /// <c>flags/</c> alone.
     /// </summary>
     public static void Prepare(StorageOptions options, ILogger? logger = null)
     {
@@ -52,6 +53,7 @@ public sealed class StorageHousekeeping(
         Directory.CreateDirectory(options.OutputDirectory);
         Directory.CreateDirectory(options.ScratchDirectory);
         Directory.CreateDirectory(options.ResolvedTranscriptDirectory);
+        Directory.CreateDirectory(options.FlagDirectory);
 
         Wipe(options.UploadDirectory, logger);
         Wipe(options.ScratchDirectory, logger);

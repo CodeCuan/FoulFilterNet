@@ -29,8 +29,9 @@ crosstalk coverage from 27/29 to 18/29. Settling that needs this data.
 
 ### Judging a cut
 
-The page asks about one stretch of the clip, the **scored region** (default: 15 s
-before the flag to 2 s after, grown to hold any cut it touches whole; draggable).
+The page asks about one stretch of the clip, the **scored region** (default: 5 s
+before the flag to 2 s after, grown to hold any cut it touches whole; draggable. The
+user chose 5 s on 2026-12-25; the plan first said 15).
 Only cuts in it need a verdict, and saving means "every swear in this stretch is
 marked". Outside it nothing is claimed, so an unnoticed swear elsewhere cannot be
 scored later as a false positive.
@@ -106,7 +107,7 @@ writes, list, delete, manifest), `FlagCapture` (a hosted worker).
 |---|---|
 | `POST /flags` | `{request_id, provider, video_id, position, kind, title?, channel?, cuts?, session?, revision?, player?}` → 201 with the flag; the same `request_id` again → 200 with the same flag |
 | `GET /flags` | Summaries, newest first |
-| `GET /flags/{id}` | The whole record |
+| `GET /flags/{id}` | The whole record, and `judge`: the cuts, default region, limits, words and Coverage the page works on, clip-relative (exact contract: [STATUS.md](STATUS.md), F01) |
 | `PATCH /flags/{id}` | `{note}` |
 | `PUT /flags/{id}/review` | `{outcome, region: [from, to], cuts: [{start, end, verdict}], swears: [{phrase, start, end}]}`, clip-relative seconds; `outcome` is `marked` or `silent_no_cut` |
 | `POST /flags/{id}/capture` | Try the audio again |

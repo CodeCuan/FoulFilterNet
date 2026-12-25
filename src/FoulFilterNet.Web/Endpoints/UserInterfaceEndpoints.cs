@@ -1,7 +1,8 @@
 namespace FoulFilterNet.Web.Endpoints;
 
 /// <summary>
-/// The batch UI: one page and the two files it references.
+/// The batch UI, and the page flags are reviewed on: one page each, and the files
+/// they reference.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,13 +26,17 @@ public static class UserInterfaceEndpoints
 
         app.UseStaticFiles(new StaticFileOptions { RequestPath = "/static" });
 
+        MapPage(app, "/", "index.html");
+        MapPage(app, "/review", "review.html");
+    }
+
+    private static void MapPage(WebApplication app, string url, string file) =>
         app.MapGet(
-            "/",
+            url,
             (IWebHostEnvironment environment) =>
                 Results.File(
-                    Path.Combine(environment.WebRootPath, "index.html"),
+                    Path.Combine(environment.WebRootPath, file),
                     "text/html; charset=utf-8"
                 )
         );
-    }
 }

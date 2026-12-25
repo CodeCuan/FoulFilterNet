@@ -167,8 +167,14 @@ is a template. One word or phrase per line, `#` starts a comment, matching is ca
 and punctuation-insensitive, and phrases of up to three words are supported.
 
 The data directory also holds `uploads/`, `outputs/`, `scratch/`,
-`watch-audio/` and the transcript cache `transcripts/`. On startup Web empties
-`uploads/` and `scratch/`; outputs, transcripts and `watch-audio/` are kept.
+`watch-audio/`, `flags/` and the transcript cache `transcripts/`. On startup Web
+empties `uploads/` and `scratch/`; the rest are kept.
+
+`flags/` holds what you flagged while watching: a record (`<id>.json`) and up to
+50 s of the video's audio (`<id>.flac`) each, and `manifest.json`, the reviewed
+ones as a test set for the evaluator. They say what you watch and hold other
+people's audio, so they never leave this folder, and stay until you delete them
+(`DELETE /flags/<id>`). See [docs/09-flag-review-plan.md](docs/09-flag-review-plan.md).
 
 A web video watched part way keeps two things until it is finished, so coming
 back to it — after the tab was closed, the session timed out, or the server
@@ -236,7 +242,7 @@ commit a `.env`):
 | Variable | Default | Mounted at | Holds |
 |---|---|---|---|
 | `FOULFILTER_MODELS` | `F:/SourceCode/FoulFilterNet/models` | `/models`, read-only | the `ggml-*.bin` weights |
-| `FOULFILTER_DATA` | `%LOCALAPPDATA%/FoulFilterNet` | `/data` | `bad_words.txt`, `priority_words.txt`, `transcripts/`, `uploads/`, `outputs/`, `scratch/`, `watch-audio/` |
+| `FOULFILTER_DATA` | `%LOCALAPPDATA%/FoulFilterNet` | `/data` | `bad_words.txt`, `priority_words.txt`, `transcripts/`, `uploads/`, `outputs/`, `scratch/`, `watch-audio/`, `flags/` |
 | `FOULFILTER_MODEL` | `large-v3-turbo` | | `Transcription__Model` |
 | `FOULFILTER_DEVICE` | `Cuda` | | `Transcription__Device`; `Cuda` so a container without the GPU fails rather than run five times slower |
 | `FOULFILTER_PORT` | `8000` | | the host port on 127.0.0.1 |

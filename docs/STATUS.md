@@ -186,10 +186,101 @@ so the whole feature reads in one place.
 | ID | Task | Status | Branch | Commit | Notes |
 |---|---|---|---|---|---|
 | F00 | Plan, mockup, independent review | ✅ | `task/F00-flag-plan` | the commit carrying this row | **Why:** the user wants real, non-synthetic timing data, captured while watching. **Rejected first** (2026-12-25, scratch scripts, nothing checked in): finding cut edges from the waveform. Cutting at energy dips lost coverage at almost every setting (typical: crosstalk 27/29 → 21/29 of the detected swears, 25 ms tolerance), often taking the closure inside "ck" for the end; the safest trim-only setting saved 2%. Trusting DTW with ordinary padding when an F-word is at least 0.2 s long kept 22/22 on 24 connected-speech SAPI clips (24.1 → 16.2 s censored) but dropped crosstalk to 18/29, so length alone does not tell clean from muddy. SAPI's `SpeakProgress` positions need scaling by 16000/22050 for a 22.05 kHz file. |
-| F01 | Flags on the server | ⬜ | `task/F01-flag-server` | | |
+| F01 | Flags on the server | ✅ | `task/F01-flag-server` | the commit carrying this row | **Built:** `src/FoulFilterNet.Web/Flags/` and `Endpoints/FlagEndpoints.cs`; the contract is [below](#f01-the-http-contract). `FlagStore` keeps records in memory behind one lock, and every change (note, review, finished capture) is applied to the record as it stands and flushed to disk first, so none loses another's fields and a capture that ends after its flag was deleted has nothing to write to. `FlagCapture` takes pending flags oldest first, one at a time; the queue is the store, so a restart picks them up. `FlagJudgement` works out `judge` for the page and again to check the review, so the two cannot disagree. `WatchAudioCache.TryCopyTo` (via `WatchSessionManager.TryCopyAudioTo`) and `FFmpegAudioClipper` (Media) are new. **Default region:** 5 s before, not the 15 s first planned: the user's choice, 2026-12-25. **The clip's time is counted in samples** (`asetpts=N/SR/TB` before the `atrim`), as the analysis WAV's is, and a clip holding the last window is cut with no end, because a container's length is only a claim; `video.duration` is then measured from the clip. FLAC is forced to 16-bit: FFmpeg would make 24-bit of a lossy source. **Analysis at capture** is whichever of the session, the saved Transcript and what was known at the click had heard most of the clip, so a session started afresh cannot replace a better one. **Run for real** (temp data directory, dev file provider, a 90.8 s opus file joined from the fixtures, large-v3-turbo): flag at 50.5 s gave a 22-72 s clip, 48 kHz stereo, exactly 50 s; the evaluator re-heard the clip and put the four marked swears within 0.02 s of where Watch had (e.g. 22.980 s against 44.980 - 22), and paired 4/4 through `manifest.json`; a flag pending when the host was killed was captured after the restart, from the saved Transcript. The 6 false positives it reported are real swears outside `scored`, which is F02's to ignore. **Not run:** YouTube through yt-dlp. |
 | F02 | A scored region in the evaluator | ⬜ | `task/F02-scored-region` | | |
 | F03 | Review page | ⬜ | `task/F03-review-page` | | |
 | F04 | Flag button under the player | ⬜ | `task/F04-flag-button` | | |
+
+### F01: the HTTP contract
+
+Snake case; every write needs `Content-Type: application/json`, **those without a body
+too** (else 415); a refusal is `{"detail": "a sentence"}`. A member the contract does not
+have is a 400 naming it, so extend the server before the extension. Bodies are capped at
+64 KB (413). An unknown or malformed id is 404. 503 means the disk refused and nothing
+changed. Times are seconds; on the video's timeline except in `judge` and `review`, which
+count from the clip's start.
+
+| Route | Body | Answers |
+|---|---|---|
+| `POST /flags` | below | 201 + the flag, `Location`; 200 + the first flag when `request_id` was seen before (the new body is ignored) |
+| `GET /flags` | | `{"flags": [...]}`, newest first: `id, created_at, kind, position, note, provider, video_id, title, channel, clip_status, clip_error, reviewed, outcome, reviewed_at` |
+| `GET /flags/{id}` | | the flag |
+| `PATCH /flags/{id}` | `{"note": "..."}`, at most 2000 characters, `""` clears | 200 + the flag |
+| `PUT /flags/{id}/review` | below | 200 + the flag; 409 for `marked` before there is a clip |
+| `POST /flags/{id}/capture` | none | 202 + the flag (`pending`); 409 when it has its audio |
+| `GET /flags/{id}/clip` | | `audio/flac`, ranges; 404 until captured |
+| `DELETE /flags/{id}` | none | 204 |
+
+`POST /flags`: required are `request_id` (1-64 of `A-Za-z0-9_-`), `provider`, `video_id`,
+`position`, `kind` (`missed` or `bad_cut`). Optional: `title`, `channel` (cut to 300
+characters), `session`, `revision`, `cuts`, `player`. `session` and `revision` are kept only
+with `cuts`. **Leave `cuts` out only when they are unknown**: `[]` says the player was cutting
+nothing, and is believed. They are Hits as `/watch` serves them, before the player's offset;
+send only those within a minute of the flag, as only those are kept and 64 KB is the cap.
+
+```json
+{"request_id": "4f0c...", "provider": "youtube", "video_id": "jNQXAC9IVRw", "position": 50.5,
+ "kind": "bad_cut", "title": "...", "channel": "...", "session": "6585...", "revision": 4,
+ "cuts": [{"start": 49.4, "end": 50.4, "phrase": "damn"}],
+ "player": {"method": "silence", "offset_ms": 0, "playback_rate": 1, "mode": "filter",
+            "gate_action": "none", "gate_reason": "covered", "status": "filtering",
+            "extension_version": "1.0"}}
+```
+
+The flag (every member is always there, null when unknown; `player`'s are all optional to
+send, free text up to 200 characters or a number):
+
+```json
+{"schema_version": 1, "id": "20261225-115713-85cc3011", "request_id": "4f0c...",
+ "created_at": "2026-12-25T11:57:13.0704107+00:00", "kind": "bad_cut", "position": 50.5, "note": "",
+ "video": {"provider": "youtube", "video_id": "jNQXAC9IVRw",
+           "watch_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+           "clip_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw&t=22s",
+           "title": "...", "channel": "...", "duration": 90.822},
+ "clip": {"status": "captured", "error": null, "start": 22, "end": 72, "codec": "opus", "format_id": "251"},
+ "player_cuts": {"session": "6585...", "revision": 4, "cuts": [{"start": 49.4, "end": 50.4, "phrase": "damn"}]},
+ "analysis": {"source": "session", "session": "6585...", "revision": 4, "state": "complete", "from_cache": false,
+              "coverage": [[22, 72]], "hits": [{"start": 51.51, "end": 52.51, "phrase": "damn"}],
+              "words": [{"text": "damn!", "start": 51.66, "end": 52.26}],
+              "segments": [{"start": 52, "end": 53, "text": "Damn!"}]},
+ "configuration": {"model": "large-v3-turbo", "priority_pass": true, "priority_padding_pre": 0.25,
+                   "priority_padding_post": 0.5, "priority_minimum_cut_seconds": 0.64,
+                   "priority_sub_window_seconds": 5, "priority_sub_window_step_seconds": 2.5,
+                   "padding_pre": 0.15, "padding_post": 0.25, "service_version": "1.0.0+3998628"},
+ "player": {"method": "silence", "offset_ms": 0, "playback_rate": 1, "mode": "filter", "gate_action": "none",
+            "gate_reason": "covered", "status": "filtering", "extension_version": "1.0"},
+ "review": null,
+ "judge": {"duration": 50, "position": 28.5,
+           "cuts": [{"start": 27.4, "end": 28.4, "phrase": "damn", "phrases": ["damn"], "source": "player"},
+                    {"start": 29.51, "end": 30.51, "phrase": "damn", "phrases": ["damn"], "source": "server"}],
+           "region": [23.5, 30.51], "limits": [3, 47],
+           "words": [{"text": "damn!", "start": 29.66, "end": 30.26}], "coverage": [[0, 50]]}}
+```
+
+- `clip.status` is `pending`, `captured` or `failed` (`error` says why); poll while `pending`.
+  `judge` is null until `captured`. `clip_url` and `watch_url` are null for a dev file.
+- `judge.region` is the default; `judge.limits` is how far it may be dragged.
+  `judge.cuts[].phrases` splits a merged cut (`a+b`) into one mark each.
+
+`PUT /flags/{id}/review`, which replaces any earlier review:
+
+```json
+{"outcome": "marked", "region": [23.5, 30.51],
+ "cuts": [{"start": 27.4, "end": 28.4, "verdict": "timing"}, {"start": 29.51, "end": 30.51, "verdict": "good"}],
+ "swears": [{"phrase": "Damn", "start": 27.624, "end": 28.111}, {"phrase": "damn", "start": 29.763, "end": 30.25}]}
+```
+
+- Every `judge` cut overlapping the region needs a verdict (`good`, `timing`, `not_a_swear`),
+  named by its own `start` and `end` (2 ms of slack). Others may have one. Every swear needs a
+  word and lies in the region. The server does **not** check that a `good` or `timing` cut has
+  a swear marked, nor that prefilled edges were confirmed: that is the page's (F03).
+- `{"outcome": "silent_no_cut"}` is enough on its own, needs no clip, and stores no region,
+  cuts or swears even if they are sent.
+- Stored as `review`: `outcome, reviewed_at, region, cuts: [{start, end, phrase, verdict}],
+  swears: [{phrase, list_phrase, on_list, start, end}]`, sorted by start.
+
+`flags/manifest.json` (F02): `fixtures: [{file, kind: "audio", duration, scored: [from, to],
+hits: [{phrase, start, end}]}]`, with the list's own phrase.
 
 ## Completed outside the ledger
 

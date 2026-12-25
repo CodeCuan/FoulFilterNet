@@ -490,3 +490,98 @@ public sealed class WhenADevFileIsFetchedIntoTheCache : IDisposable
     [Fact]
     public void NeverAsksTheRealSource() => _harness.Source.Calls.ShouldBe(0);
 }
+
+/// <summary>A flag's clip is cut from the kept download while the session may still be using it (F01).</summary>
+public sealed class WhenKeptAudioIsCopiedOut : IDisposable
+{
+    private readonly Harness _harness = new() { CachesAudio = true };
+    private readonly WebAudio _fetched;
+    private readonly WebAudio? _copy;
+    private readonly string _directory;
+    private readonly string _entryBefore;
+
+    public WhenKeptAudioIsCopiedOut()
+    {
+        _fetched = AudioCacheFiles.Fetch(_harness);
+        _entryBefore = File.ReadAllText(AudioCacheFiles.EntryFile(_harness, Harness.Video));
+        _directory = Path.Combine(_harness.AudioRoot, "..", "copied");
+        _harness.Time.SetUtcNow(Harness.Epoch.AddDays(5));
+        _copy = _harness.AudioCache!.TryCopyTo(Harness.Video, _directory);
+    }
+
+    public void Dispose() => _harness.Dispose();
+
+    [Fact]
+    public void WritesTheCopyWhereItWasAsked() =>
+        _copy!.AudioPath.ShouldBe(Path.Combine(_directory, "audio.webm"));
+
+    [Fact]
+    public void CopiesTheAudio() => File.ReadAllText(_copy!.AudioPath).ShouldBe("not really audio");
+
+    [Fact]
+    public void ReportsWhatTheFetchReported() =>
+        (_copy! with { AudioPath = _fetched.AudioPath }).ShouldBe(_fetched);
+
+    [Fact]
+    public void LeavesTheKeptAudioThere() => File.Exists(_fetched.AudioPath).ShouldBeTrue();
+
+    [Fact]
+    public void DoesNotCountAsAUse() =>
+        File.ReadAllText(AudioCacheFiles.EntryFile(_harness, Harness.Video)).ShouldBe(_entryBefore);
+}
+
+public sealed class WhenThereIsNoTrustworthyAudioToCopy : IDisposable
+{
+    private readonly Harness _harness = new() { CachesAudio = true };
+    private readonly string _directory;
+
+    public WhenThereIsNoTrustworthyAudioToCopy() =>
+        _directory = Path.Combine(_harness.AudioRoot, "..", "copied");
+
+    public void Dispose() => _harness.Dispose();
+
+    [Fact]
+    public void CopiesNothingWhenNothingIsKept() =>
+        _harness.AudioCache!.TryCopyTo(Harness.Video, _directory).ShouldBeNull();
+
+    [Fact]
+    public void RefusesAFileOfTheWrongSize()
+    {
+        File.AppendAllText(AudioCacheFiles.Fetch(_harness).AudioPath, "more");
+        _harness.AudioCache!.TryCopyTo(Harness.Video, _directory).ShouldBeNull();
+    }
+
+    /// <summary>Deleting is the session's decision: it may be the one writing it.</summary>
+    [Fact]
+    public void LeavesWhatItDoesNotTrustAlone()
+    {
+        var audio = AudioCacheFiles.Fetch(_harness).AudioPath;
+        File.AppendAllText(audio, "more");
+        _harness.AudioCache!.TryCopyTo(Harness.Video, _directory);
+        File.Exists(audio).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void AFileHeldOpenIsNotCopied()
+    {
+        using var held = new FileStream(
+            AudioCacheFiles.Fetch(_harness).AudioPath,
+            FileMode.Open,
+            FileAccess.ReadWrite,
+            FileShare.None
+        );
+        _harness.AudioCache!.TryCopyTo(Harness.Video, _directory).ShouldBeNull();
+    }
+
+    [Fact]
+    public void AFileHeldOpenIsNotDeletedEither()
+    {
+        var audio = AudioCacheFiles.Fetch(_harness).AudioPath;
+        using (new FileStream(audio, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            _harness.AudioCache!.TryCopyTo(Harness.Video, _directory);
+        }
+
+        File.Exists(audio).ShouldBeTrue();
+    }
+}
