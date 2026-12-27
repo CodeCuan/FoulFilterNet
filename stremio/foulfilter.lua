@@ -11,6 +11,10 @@
 local mp = require("mp")
 local utils = require("mp.utils")
 
+-- Overridden in mpv.conf: script-opts-append=foulfilter-english_only=no
+local options = { english_only = true }
+require("mp.options").read_options(options, "foulfilter")
+
 local SERVICE = os.getenv("FOULFILTER_URL") or "http://localhost:8000"
 local FILTER = "@foulfilter"
 local BEAT = 1 -- seconds between heartbeats
@@ -29,6 +33,19 @@ local film -- everything known about the file playing; nil for a local file
 
 local function say(text, seconds)
   mp.osd_message("FoulFilter: " .. text, seconds or 2)
+end
+
+-- The audio track's language if it is labelled as something other than English.
+-- An unlabelled track is not foreign: silence costs less than a missed swear.
+local function foreign_language()
+  local language = mp.get_property("current-tracks/audio/lang")
+  if not options.english_only or not language then return nil end
+  local code = language:lower():match("^%a+")
+  local english = code == "en" or code == "eng" or code == "english"
+  -- "Undetermined", "multiple" and "uncoded" say nothing about English.
+  local unknown = not code or code == "und" or code == "mul" or code == "mis"
+  if english or unknown then return nil end
+  return language
 end
 
 -- Balanced, because FFmpeg refuses a flat sum of 100 terms (L04).
@@ -104,17 +121,45 @@ local function release()
   mp.osd_message("", 0)
   -- mpv filtered a little audio ahead while it waited, as silence. Seeking to
   -- where it already is throws that away, or the first second would be lost.
-  if not film.bypass then
+  if not film.bypass and not film.foreign then
     mp.commandv("seek", mp.get_property_number("time-pos") or film.position, "absolute+exact")
   end
   if not film.was_paused then mp.set_property_bool("pause", false) end
 end
 
+local function forget()
+  film.coverage, film.hits, film.session, film.revision = {}, {}, nil, nil
+  film.done, film.total, film.message = 0, 0, nil
+  film.from, film.to = nil, nil
+end
+
+local function follow_track()
+  -- Until it settles, the track may be one Stremio is about to replace.
+  if mp.get_time() < film.settled then return end
+  local track = mp.get_property_number("current-tracks/audio/ff-index")
+  if track ~= film.track then
+    film.track = track
+    forget()
+    film.next_beat = 0
+    set_filter("0")
+  end
+  local foreign = foreign_language()
+  if foreign and foreign ~= film.foreign then
+    film.notice = string.format("the audio is labelled '%s', not English", foreign)
+    mp.msg.info("unfiltered: " .. film.notice)
+  end
+  film.foreign = foreign
+end
+
 local function gate()
   if not film then return end
-  if film.bypass then
+  follow_track()
+  if film.bypass or film.foreign then
     clear_filter()
     release()
+    -- After the release, which wipes the message on screen.
+    if film.notice then say(film.notice .. ". Playing UNFILTERED.", 8) end
+    film.notice = nil
     return
   end
   local position = mp.get_property_number("time-pos") or film.position
@@ -133,16 +178,10 @@ end
 
 local function bypass(why)
   if not film.bypass then
-    say(why .. ". Playing UNFILTERED.", 8)
+    film.notice = why
     mp.msg.warn("unfiltered: " .. why)
   end
   film.bypass = true
-end
-
-local function forget()
-  film.coverage, film.hits, film.session, film.revision = {}, {}, nil, nil
-  film.done, film.total, film.message = 0, 0, nil
-  film.from, film.to = nil, nil
 end
 
 local function understand(view)
@@ -168,13 +207,7 @@ end
 
 local function beat()
   if not film or busy then return end
-  local this = film
-  local track = mp.get_property_number("current-tracks/audio/ff-index")
-  if track ~= film.track then
-    film.track = track
-    forget()
-    set_filter("0")
-  end
+  local this, track = film, film.track
   local url = SERVICE .. "/watch/stream"
   if film.session then
     url = url .. "?session=" .. film.session .. "&since=" .. string.format("%d", film.revision)
@@ -227,13 +260,14 @@ end
 mp.add_periodic_timer(0.25, function()
   if not film then return end
   gate()
-  if mp.get_time() >= film.next_beat then beat() end
+  if not film.foreign and mp.get_time() >= film.next_beat then beat() end
 end)
 
 mp.register_event("file-loaded", function()
   local url = mp.get_property("path") or ""
   if not url:match("^https?://") then return end
-  film = { url = url, position = 0, next_beat = mp.get_time() + SETTLE }
+  local settled = mp.get_time() + SETTLE
+  film = { url = url, position = 0, settled = settled, next_beat = settled }
   forget()
   film.track = mp.get_property_number("current-tracks/audio/ff-index")
   -- Compressed audio passed through to a receiver cannot be filtered.
@@ -251,6 +285,9 @@ end)
 mp.observe_property("pause", "bool", function(_, paused)
   if film and film.held and not paused then gate() end
 end)
+
+-- Sooner than the timer would notice.
+mp.observe_property("current-tracks/audio/ff-index", "number", gate)
 
 mp.observe_property("audio-spdif", "string", function(_, codecs)
   if film and codecs and codecs ~= "" then mp.set_property("audio-spdif", "") end

@@ -20,6 +20,10 @@ own timestamps. It pauses while less than 2 s ahead is covered and carries on at
 
 - **If the service is not running, films play unfiltered**, with a message
   saying so for 8 s. Once filtering has begun, losing the service pauses instead.
+- **English audio only.** A track labelled as another language plays
+  unfiltered, without the wait, and a message says so. An unlabelled track is
+  filtered. If a film's label is wrong, or to filter every language, uncomment
+  the `english_only` line in [mpv.conf](mpv.conf) and restart Stremio.
 - **Seeking far ahead waits.** Audio is read front to back, so a jump, or
   resuming part way through, waits for the download to get there.
 - Mute only, no bleep. Audio passthrough to a receiver is turned off, because
