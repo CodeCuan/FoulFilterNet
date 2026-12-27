@@ -487,6 +487,7 @@ halfway starts again.
 | `Watch:FirstAnswerWait` | `00:00:00.500` | How long the heartbeat that starts a session waits for the cache lookup, so a cached video is answered complete straight away |
 | `Watch:AudioRetention` | `21.00:00:00` | An unfinished video's kept download and saved windows are deleted once no session has used them for this long |
 | `Watch:AudioSweepInterval` | `1.00:00:00` | How often, after the one at startup, the disk is swept for downloads past `Watch:AudioRetention` |
+| `Watch:Streams:Enabled` | `false` | Accept http(s) links at `POST /watch/stream`, for [Stremio](stremio/README.md) (prototype) |
 | `Watch:DevFileProvider:Enabled` | `false` | **Development only — leave it off** |
 | `Watch:DevFileProvider:Directory` | blank | The folder of fixture files the dev provider serves |
 | `Watch:DevFileProvider:ExtensionDirectory` | blank | Where `extension/` is, for the harness page |

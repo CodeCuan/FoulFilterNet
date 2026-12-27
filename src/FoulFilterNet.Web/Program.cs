@@ -156,6 +156,29 @@ builder.Services.AddSingleton<IWebAudioSource>(provider =>
     return devFiles.Files is { } files ? new DevFileAudioSource(real, files) : real;
 });
 
+// S01: streams another player is playing (Stremio, through the mpv script in
+// stremio/), off unless Watch:Streams:Enabled. On, the two adapters that reach
+// outside for audio are wrapped by ones that know a stream's link; everything
+// else sees only the link's digest. Off, nothing of it is composed or mapped.
+if (builder.Configuration.GetValue<bool>(WatchEndpoints.StreamsEnabledKey))
+{
+    builder.Services.AddSingleton<StreamLinks>();
+    builder.Services.AddSingleton<IAudioPreparer>(provider => new StreamAudioPreparer(
+        ActivatorUtilities.CreateInstance<FFmpegAudioPreparer>(provider),
+        provider.GetRequiredService<IFFmpegRunner>(),
+        provider.GetRequiredService<StreamLinks>()
+    ));
+    builder.Services.AddSingleton<IWebAudioSource>(provider =>
+    {
+        var real = provider.GetRequiredKeyedService<IWebAudioSource>(DevFileProvider.RealSourceKey);
+        return new StreamAudioSource(
+            devFiles.Files is { } files ? new DevFileAudioSource(real, files) : real,
+            provider.GetRequiredService<IFFmpegRunner>(),
+            provider.GetRequiredService<StreamLinks>()
+        );
+    });
+}
+
 // /config reports whether that works here. Probing starts yt-dlp, which is
 // slow to start, so the answer is kept and the first probe begins with the
 // host rather than with the UI's first page load.

@@ -426,7 +426,10 @@ public sealed partial class WatchSession
         Task<string>? converting = null;
         var warming = Task.CompletedTask;
         using var conversion = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var cache = _services.AudioCache;
+
+        // A stream (S01) is never downloaded: FFmpeg reads its link as it
+        // converts, so there is no file to keep.
+        var cache = Video.IsStream ? null : _services.AudioCache;
 
         // Before anything else, so no sweep can take the audio between the
         // Transcript lookup and the open; released before Completion.

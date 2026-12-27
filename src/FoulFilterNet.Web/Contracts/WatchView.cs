@@ -17,6 +17,12 @@ namespace FoulFilterNet.Web.Contracts;
 /// <param name="Position">The playhead (<c>video.currentTime</c>) in seconds: finite and not negative.</param>
 public sealed record WatchRequest(string? Provider, string? VideoId, double? Position);
 
+/// <summary>The body of <c>POST /watch/stream</c> (S01).</summary>
+/// <param name="Url">The http(s) link the player is playing. Secret: never echoed or logged.</param>
+/// <param name="AudioStream">The FFmpeg index of the audio stream being heard; null for the first.</param>
+/// <param name="Position">The playhead in seconds: finite and not negative.</param>
+public sealed record StreamWatchRequest(string? Url, int? AudioStream, double? Position);
+
 /// <summary>
 /// What the extension is told about one Watch Session: a
 /// <see cref="WatchSnapshot"/> flattened for the wire.

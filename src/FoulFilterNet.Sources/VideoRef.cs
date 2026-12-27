@@ -49,6 +49,14 @@ public sealed record VideoRef
     /// </summary>
     public const string FileProvider = "file";
 
+    /// <summary>
+    /// A media stream another player is playing (S01, Stremio), named by the
+    /// <see cref="StreamLinks"/> digest of its link. Only
+    /// <see cref="StreamLinks.Register"/> makes one, so the link itself, which
+    /// may carry an account's key, is never part of a key, a log or an answer.
+    /// </summary>
+    public const string StreamProvider = "stream";
+
     /// <summary>The longest file name the <see cref="FileProvider"/> accepts.</summary>
     public const int MaxFileNameLength = 128;
 
@@ -82,6 +90,9 @@ public sealed record VideoRef
 
     /// <summary>Whether this is a YouTube video (rather than a dev file).</summary>
     public bool IsYouTube => string.Equals(Provider, YouTubeProvider, StringComparison.Ordinal);
+
+    /// <summary>Whether this is another player's stream (S01).</summary>
+    public bool IsStream => string.Equals(Provider, StreamProvider, StringComparison.Ordinal);
 
     /// <summary>
     /// The canonical watch URL, <c>https://www.youtube.com/watch?v=&lt;id&gt;</c>.
@@ -136,6 +147,9 @@ public sealed record VideoRef
         video = IsValidFileName(name) ? new VideoRef(FileProvider, name) : null;
         return video is not null;
     }
+
+    /// <summary>A stream named by <paramref name="digest"/>, which <see cref="StreamLinks"/> computed.</summary>
+    internal static VideoRef ForStream(string digest) => new(StreamProvider, digest);
 
     /// <summary>
     /// Validate a provider and ID that are expected to be good.

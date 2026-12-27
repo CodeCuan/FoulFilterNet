@@ -42,6 +42,8 @@ services:
     environment:
       Storage__DataDirectory: /data
       Transcription__ModelDirectory: /models
+      # Stremio (stremio/README.md): lets a local client name an http(s) link to filter.
+      Watch__Streams__Enabled: ${FOULFILTER_STREAMS:-false}
       Transcription__Model: ${FOULFILTER_MODEL:-large-v3-turbo}
       # Cuda, not Auto: a container that silently fell back to the CPU would be
       # ~5x slower and look healthy. Failing loudly is the point.

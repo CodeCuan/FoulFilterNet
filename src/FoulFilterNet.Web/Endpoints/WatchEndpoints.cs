@@ -40,11 +40,22 @@ public static class WatchEndpoints
         "Not a video this service can watch: provider must be 'youtube', and video_id "
         + "exactly 11 characters from A-Z, a-z, 0-9, '_' and '-'.";
 
+    /// <summary>
+    /// Off by default: on, anything that can reach the port can have FFmpeg
+    /// open an http(s) link of its choosing (S01).
+    /// </summary>
+    public const string StreamsEnabledKey = "Watch:Streams:Enabled";
+
     public static void MapWatchEndpoints(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
 
         app.MapPost("/watch", HeartbeatAsync);
+        if (app.Configuration.GetValue<bool>(StreamsEnabledKey))
+        {
+            app.MapPost("/watch/stream", StreamHeartbeatAsync);
+        }
+
         app.MapGet("/watch/{provider}/{id}", Find);
         app.MapDelete("/watch/{provider}/{id}", Cancel);
     }
@@ -128,6 +139,68 @@ public static class WatchEndpoints
         }
 
         return Results.Ok(WatchView.From(snapshot, revision, session));
+    }
+
+    /// <summary>
+    /// The heartbeat of a player that names its media by link (S01: the mpv
+    /// script in <c>stremio/</c>). The same answer as <c>POST /watch</c>. No
+    /// refusal or answer repeats the link, which may carry an account's key.
+    /// </summary>
+    private static async Task<IResult> StreamHeartbeatAsync(
+        HttpRequest request,
+        WatchSessionManager sessions,
+        StreamLinks links,
+        string? since,
+        string? session,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!request.HasJsonContentType())
+        {
+            return Problem(
+                StatusCodes.Status415UnsupportedMediaType,
+                "Send the heartbeat as application/json."
+            );
+        }
+
+        if (!TryParseSince(since, out var revision))
+        {
+            return BadSince();
+        }
+
+        StreamWatchRequest? body;
+        try
+        {
+            body = await request.ReadFromJsonAsync<StreamWatchRequest>(cancellationToken);
+        }
+        catch (JsonException)
+        {
+            body = null;
+        }
+
+        if (
+            body?.Position is not { } position
+            || !double.IsFinite(position)
+            || position < 0.0
+            || !links.TryRegister(body.Url, body.AudioStream, out var video)
+        )
+        {
+            return Problem(
+                StatusCodes.Status400BadRequest,
+                "Send {url, audio_stream, position}: an http or https link, the audio stream's "
+                    + "index in the file (or null for the first), and the playhead in seconds."
+            );
+        }
+
+        try
+        {
+            var snapshot = await sessions.HeartbeatAsync(video, position, cancellationToken);
+            return Results.Ok(WatchView.From(snapshot, revision, session));
+        }
+        catch (ObjectDisposedException)
+        {
+            return Problem(StatusCodes.Status503ServiceUnavailable, "The service is stopping.");
+        }
     }
 
     /// <summary>
