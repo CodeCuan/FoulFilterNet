@@ -382,9 +382,10 @@ starts the Watch Session and carries the playhead) and `GET`/`DELETE
 
 Its options are: the **server URL** (`http://localhost:8000` by default — any
 other origin is requested as a Chrome permission when you save it), **Filter
-YouTube videos** on or off, the **censor method** (`silence` or `bleep`; there
+YouTube videos** on or off, **Hold each video until it can be filtered** (off
+by default: videos play at once), the **censor method** (`silence` or `bleep`; there
 is no `remove` live, as there is none for video files), what happens **when a
-video cannot be filtered** (hold it and offer **Play now**, which is V1's
+video being held cannot be filtered** (hold it and offer **Play now**, which is V1's
 only answer), a **timing offset** of ±500 ms for a viewer whose output
 latency needs it, and the launcher: **Switch FoulFilterNet on and off with
 Doorman** (on by default) and the **Launcher (Doorman) URL**
@@ -401,10 +402,11 @@ reload.
 **Switching the service with it (Doorman).** With the container set up
 ([Running in Docker](#running-in-docker)) and Doorman running, the same switch
 starts and stops the service itself: On asks Doorman to start the
-`foulfilternet` container, and the video waits calmly — the overlay says
-*FoulFilterNet is starting*, the popup *Starting FoulFilter…* — until it
-answers (a few seconds; up to about 20 the first time), then plays filtered
-without a reload. Off asks Doorman to stop it, which frees the GPU memory.
+`foulfilternet` container, and the video plays on, unfiltered, until it answers
+(a few seconds; up to about 20 the first time), then is filtered without a
+reload. The popup says *Starting FoulFilter…* meanwhile. With **Hold each video
+until it can be filtered** on, the video waits instead, and the overlay says
+*FoulFilterNet is starting*. Off asks Doorman to stop it, which frees the GPU memory.
 Doorman stops it by itself after an hour unused, and the switch then reads Off
 (the extension checks every minute while on, when the popup opens, and when a
 watch page opens); the popup shows when that idle stop is due. If Doorman is
@@ -414,7 +416,7 @@ which is how a native run behaves; turn **Switch FoulFilterNet on and off with
 Doorman** off in the options to skip Doorman altogether.
 
 The toolbar badge says what the extension is doing on that tab: `✓` filtering,
-`…` preparing, `»` catching up after **Play now**, `AD` standing aside for an ad,
+`…` preparing, `»` playing a part it has not heard yet, `AD` standing aside for an ad,
 `MUTE` the miniplayer muted, `OFF` disabled, `!` something is wrong; its tooltip
 says more. The switch under the player has a dot that says the same: green
 filtering, amber catching up, blue preparing, red a problem, grey otherwise.
@@ -436,7 +438,15 @@ its code follows, and how to run its tests.
 
 ### How it behaves
 
-- **The first view is held.** Playback holds while less than 8 seconds of
+- **A video plays at once.** The filter catches up behind it, so **swearing in the
+  first seconds of a first viewing is heard**: until the service is up and has
+  heard that part, it plays as it is, and the badge and dot say so (`»`, amber).
+  The same goes for a jump to a part not heard yet. If the service cannot be
+  reached or the video cannot be fetched, it plays unfiltered with a red `!`
+  whose tooltip says why. The one hold left is Chrome suspending the page's
+  audio, which would play in silence until a click.
+- **Or have it held**, with **Hold each video until it can be filtered** in the
+  options. Playback then holds while less than 8 seconds of
   filtered audio is ready ahead of the playhead, and is released once 30 seconds
   is (scaled by the playback rate, so 2× needs twice the media). On the
   reference machine that is about 9–10 seconds for a 60-minute video.
@@ -449,7 +459,7 @@ its code follows, and how to run its tests.
 - **The miniplayer is muted, not filtered.** Once you navigate away from a watch
   page nothing proves what that element is still playing, and a wrong guess
   would be audible.
-- **Fail-closed.** If the server is unreachable, the video cannot be fetched, it
+- **Fail-closed, when holding.** With that option on, if the server is unreachable, the video cannot be fetched, it
   is a livestream, or the transcription cannot keep up, playback is held and the
   overlay says why. **Play now** releases it for that video only; filtering
   carries on behind it and catches up wherever it can.

@@ -201,6 +201,8 @@ dotnet run --project src/FoulFilterNet.Web
 - [ ] `chrome://extensions` → **Developer mode** on → **Load unpacked** → select
   the repository's `extension/` folder. It loads with no errors.
 - [ ] **Details → Extension options → Test connection** says web video is ready.
+- [ ] Turn **Hold each video until it can be filtered** on: checks 1-17 expect the
+  hold, which is off by default since D09. Check 18 is the default.
 - [ ] Choose **silence** or **bleep** and **Save**. Run the checklist once with
   each if you have time.
 
@@ -232,6 +234,7 @@ your list in its first minute. A 10–20 minute video is ideal. Note its ID.
 | 15 | Badge per tab | Two tabs: one filtering, one on the YouTube home page. Then do a full reload of the filtering tab. | Each tab's toolbar badge is its own (`✓` versus none). A full reload clears the badge until the new page sets it. | |
 | 16 | Play now | During any hold of an uncached video, click **Play now**. | It plays at once. The badge and the dot by the switch go `»`/amber while the playhead is ahead of what has been heard, then `✓`/green once the filter catches up, and a planted swear after that point is censored. For this video only; the next video is held as usual. | |
 | 17 | Disabled | Turn **Enabled** off in the options. | No overlay, no hold, no badge text, original sound. Turning it back on works without reloading. | |
+| 18 | Playing while the filter gets ready (default) | Turn **Hold each video until it can be filtered** off, stop the service with the switch, switch it on again and open an uncached video. | It plays at once with no overlay and is never paused. The badge and dot go `»`/amber, then `✓`/green once the filter catches up, and a listed word after that point is censored. With the service stopped by hand instead: it plays, and the badge is `!` with the reason in its tooltip. | |
 
 ### Notes
 

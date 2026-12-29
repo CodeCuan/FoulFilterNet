@@ -12,7 +12,9 @@
  * @property {string} serverUrl  Base URL of the FoulFilterNet service, no trailing slash.
  * @property {boolean} enabled  Filter YouTube videos at all.
  * @property {CensorMethod} censorMethod  How a Hit is rendered live.
- * @property {FailPolicy} failPolicy  What happens when a video cannot be filtered. V1 has one answer.
+ * @property {boolean} holdUntilReady  Hold a video until enough of it has been heard, instead of playing it
+ *   unfiltered while the filter gets ready (D09).
+ * @property {FailPolicy} failPolicy  What happens when a video cannot be filtered, while `holdUntilReady`. V1 has one answer.
  * @property {number} offsetMs  Shifts every Hit by this many milliseconds (positive = later), an integer in ±MAX_OFFSET_MS.
  * @property {string} launcherUrl  Base URL of Doorman, the launcher that starts and stops the service's container (D04).
  * @property {boolean} launcherEnabled  The switch also switches the service on and off through Doorman.
@@ -51,6 +53,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   serverUrl: DEFAULT_SERVER_URL,
   enabled: true,
   censorMethod: 'silence',
+  // Off since D09, at the user's request: waiting for the service to boot and
+  // the first windows cost more than the odd word that plays meanwhile.
+  holdUntilReady: false,
   failPolicy: 'closed',
   offsetMs: 0,
   launcherUrl: DEFAULT_LAUNCHER_URL,
@@ -191,6 +196,14 @@ export function validateSettings(input, fallback = DEFAULT_SETTINGS) {
       settings.enabled = source.enabled;
     } else {
       errors.enabled = 'enabled must be true or false.';
+    }
+  }
+
+  if ('holdUntilReady' in source) {
+    if (typeof source.holdUntilReady === 'boolean') {
+      settings.holdUntilReady = source.holdUntilReady;
+    } else {
+      errors.holdUntilReady = 'holdUntilReady must be true or false.';
     }
   }
 

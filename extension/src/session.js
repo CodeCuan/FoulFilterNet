@@ -133,7 +133,18 @@
 //   nothing to filter), `preparing` (the gate holds to wait), `problem`
 //   (holding for an error, or a failed or unsupported video), `filtering`
 //   (the playhead is heard), and `catching-up` (playing a stretch not yet
-//   heard: only after "Play now", or with failPolicy `open`).
+//   heard: after "Play now", by default since D09, or with failPolicy `open`).
+//
+// Decided (D09, playing while the filter gets ready):
+// - `settings.holdUntilReady`, off by default, chooses between holding a video
+//   until enough is heard and playing it at once. Off is "Play now" pressed
+//   for every video: the same gate input, so also through Doorman's start,
+//   a seek past Coverage, and failures. `state.unfiltered` stays the click.
+// - Nothing is held, so no overlay says what went wrong; the dot and the badge
+//   do instead. An error the gate would have held for is a `problem` while the
+//   playhead is not heard, with the overlay's own words in the badge's title, rather
+//   than a `catching-up` that never ends. The same after a "Play now" click.
+// - A suspended AudioContext still holds: the video would play in silence.
 //
 // Decided (D08, the swear count):
 // - `toggle.count` is the pill after the dot: `{found, played, complete}`,
@@ -640,6 +651,16 @@ export function gateError(state, media) {
 }
 
 /**
+ * Whether the video plays without waiting for the filter: "Play now" was
+ * clicked, or the settings say not to hold (see "Decided (D09)").
+ *
+ * @param {SessionState} state
+ */
+function playsWithoutWaiting(state) {
+  return state.unfiltered || !state.settings.holdUntilReady;
+}
+
+/**
  * The W13 gate input, exactly.
  *
  * @param {SessionState} state
@@ -652,7 +673,7 @@ export function gateInput(state, media) {
     page: state.page,
     view: state.view,
     error: gateError(state, m),
-    unfiltered: state.unfiltered || !state.settings.enabled || !state.settingsLoaded,
+    unfiltered: playsWithoutWaiting(state) || !state.settings.enabled || !state.settingsLoaded,
     failPolicy: state.settings.failPolicy,
     position: m.position,
     playbackRate: m.playbackRate,
@@ -763,6 +784,20 @@ function videoFailed(state) {
 }
 
 /**
+ * The error that keeps a video playing without waiting from being filtered
+ * here, if any. Sound that was never routed is not filtered whatever has been
+ * heard; any other error leaves the stretches already heard filtered.
+ *
+ * @param {SessionState} state
+ * @param {Media} media
+ * @returns {GateError | null}
+ */
+function unheldError(state, media) {
+  if (state.audio.status !== 'failed' && playheadHeard(state, media)) return null;
+  return gateError(state, media);
+}
+
+/**
  * @param {SessionState} state
  * @param {GateDecision | SessionHold} gate
  * @param {Media} media
@@ -772,7 +807,7 @@ function switchStatus(state, gate, media) {
   if (!state.settings.enabled) return 'off';
   if (state.page.phase !== 'watching' || state.page.adShowing) return 'idle';
   if (gate.action === 'hold') return PROBLEM_REASONS.includes(gate.reason) ? 'problem' : 'preparing';
-  if (videoFailed(state) || state.audio.status === 'failed') return 'problem';
+  if (videoFailed(state) || unheldError(state, media) !== null) return 'problem';
   return playheadHeard(state, media) ? 'filtering' : 'catching-up';
 }
 
@@ -816,10 +851,14 @@ function badgeFor(state, gate, overlay, miniplayer, media) {
       : badge('…', BADGE_COLORS.preparing, title);
   }
   if (!page.hasVideoElement) return badge('…', BADGE_COLORS.preparing, 'FoulFilter is looking for the video.');
-  if (state.unfiltered && videoFailed(state)) {
-    return badge('!', BADGE_COLORS.problem, 'FoulFilter could not prepare this video, so it plays unfiltered.');
+  if (unheldError(state, media) !== null || (playsWithoutWaiting(state) && videoFailed(state))) {
+    // What the overlay would have said, were the video held; it says nothing
+    // where the gate would not have held (an ended video).
+    const said = gateOverlay({ ...gateInput(state, media), unfiltered: false, failPolicy: 'closed' });
+    const title = said.title || 'FoulFilter could not prepare this video';
+    return badge('!', BADGE_COLORS.problem, `${title}, so it plays unfiltered. ${said.detail}`.trim());
   }
-  if (state.unfiltered && !playheadHeard(state, media)) {
+  if (playsWithoutWaiting(state) && !playheadHeard(state, media)) {
     return badge(
       '»',
       BADGE_COLORS.muted,

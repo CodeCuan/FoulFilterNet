@@ -196,7 +196,8 @@ because a seek can have windows transcribed out of order.
 The extension's rule that holds playback while the stretch just ahead of the
 playhead is not covered, and resumes once enough is. The thresholds are
 wall-clock seconds — hold under 8, release at 30 — so they scale with the
-playback rate.
+playback rate. Off by default: unless the viewer asks for the hold, a video
+plays at once and is filtered from where Coverage reaches the playhead.
 
 **Live Censoring**:
 Rendering the Censor Method at playback time by automating the page's audio, as

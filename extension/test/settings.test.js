@@ -39,11 +39,16 @@ describe('DEFAULT_SETTINGS', () => {
     assert.equal(DEFAULT_SETTINGS.offsetMs, 0);
   });
 
-  it('has exactly the seven fields', () => {
+  it('plays while the filter gets ready, rather than holding (D09)', () => {
+    assert.equal(DEFAULT_SETTINGS.holdUntilReady, false);
+  });
+
+  it('has exactly the eight fields', () => {
     assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [
       'censorMethod',
       'enabled',
       'failPolicy',
+      'holdUntilReady',
       'launcherEnabled',
       'launcherUrl',
       'offsetMs',
@@ -344,6 +349,7 @@ describe('validateSettings', () => {
       offsetMs: -120,
       launcherUrl: 'http://127.0.0.1:9001',
       launcherEnabled: false,
+      holdUntilReady: true,
     };
     assert.deepEqual(validateSettings(input).settings, input);
   });
@@ -485,11 +491,13 @@ describe('validateSettings', () => {
       offsetMs: 'v',
       launcherUrl: 'u',
       launcherEnabled: 't',
+      holdUntilReady: 's',
     });
     assert.deepEqual(Object.keys(result.errors).sort(), [
       'censorMethod',
       'enabled',
       'failPolicy',
+      'holdUntilReady',
       'launcherEnabled',
       'launcherUrl',
       'offsetMs',
@@ -523,6 +531,11 @@ describe('validateSettings', () => {
       [normaliseSettings(old).launcherEnabled, normaliseSettings(old).launcherUrl],
       [true, DEFAULT_LAUNCHER_URL],
     );
+  });
+
+  it('reads settings stored before D09 as playing at once', () => {
+    const old = { serverUrl: 'http://localhost:8000', enabled: true, censorMethod: 'silence', failPolicy: 'closed', offsetMs: 0 };
+    assert.equal(normaliseSettings(old).holdUntilReady, false);
   });
 
   it('keeps the good fields when another is bad', () => {

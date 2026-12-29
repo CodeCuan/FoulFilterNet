@@ -67,7 +67,8 @@ default), the switch drives it:
 - **Starting…** The worker keeps what Doorman last said as a snapshot in
   `chrome.storage.local` (`launcher`). While on and Doorman says the container
   is starting (or running but not answering `/health` yet), a YouTube tab does
-  not heartbeat, holds the video with the gate's existing `starting` hold (as
+  not heartbeat. By default the video plays meanwhile, unfiltered (D09); with
+  `holdUntilReady` on, the tab holds the video with the gate's existing `starting` hold (as
   before a Watch Session's first answer) and its overlay says *FoulFilterNet is
   starting*, never an error; the popup says *Starting FoulFilter…*. Once ready
   the tab heartbeats at once and filters, without a reload. The overlay, not
@@ -105,21 +106,22 @@ the extension.
 
 ### Options
 
-All seven live under one `chrome.storage.sync` key, `settings`
+All eight live under one `chrome.storage.sync` key, `settings`
 (`src/settings.js` owns their defaults and validation):
 
 | Option | Default | Notes |
 |---|---|---|
 | **Filter YouTube videos** (`enabled`) | on | The on/off switch (above). Off means no heartbeats, no overlay, no hold, and the audio graph is never attached (or is opened, if it was) |
+| **Hold each video until it can be filtered** (`holdUntilReady`) | off | Off, a video plays at once and filtering starts when the service is ready and has heard that part; what plays before then is not censored. On, the Playback Gate holds it until enough is covered. A suspended AudioContext holds either way, as the video would be silent |
 | **FoulFilterNet server** (`serverUrl`) | `http://localhost:8000` | Any http(s) URL, trimmed, no credentials, query or fragment; another host is a warning, and another origin is requested as a permission when saved (below) |
 | **Censor method** (`censorMethod`) | `silence` | `silence` or `bleep`; `remove` is not available live and is saved as `silence` with a warning (ADR-0004) |
-| **When a video cannot be filtered** (`failPolicy`) | `closed` | V1's only answer: hold it, say why, and offer **Play now** |
+| **When a video being held cannot be filtered** (`failPolicy`) | `closed` | Only with the hold on. V1's only answer: hold it, say why, and offer **Play now** |
 | **Timing offset** (`offsetMs`) | `0` | Shifts every Hit, positive being later; a whole number of milliseconds, clamped to ±500. The padding is already 150 ms before and 250 ms after, so this is an escape hatch for an unusual output latency |
 | **Switch FoulFilterNet on and off with Doorman** (`launcherEnabled`) | on | The switch also starts and stops the container through Doorman (above). Off for a native run, or a container you start yourself: Doorman is then never called |
 | **Launcher (Doorman) URL** (`launcherUrl`) | `http://localhost:8001` | Same rules as the server URL; another origin is requested as a permission when saved, together with the server's |
 
 The toolbar badge shows what the extension is doing in that tab: `✓` filtering,
-`…` preparing, `»` catching up after **Play now**, `AD` standing aside for an ad, `MUTE` the miniplayer muted,
+`…` preparing, `»` playing a part not heard yet, `AD` standing aside for an ad, `MUTE` the miniplayer muted,
 `OFF` switched off (on every tab), `!` something is
 wrong. The overlay in the player appears only while playback is held.
 

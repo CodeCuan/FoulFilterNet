@@ -29,6 +29,10 @@
     <form id="settings" novalidate>
       <label class="inline"><input type="checkbox" name="enabled" /> Filter YouTube videos</label>
 
+      <label class="inline"><input type="checkbox" name="holdUntilReady" /> Hold each video until it can be filtered</label>
+      <p class="hint">Off, a video plays at once and filtering starts as soon as FoulFilterNet is ready, so swearing before then is heard. On, it waits.</p>
+      <p class="field-message" data-for="holdUntilReady"></p>
+
       <label for="serverUrl">FoulFilterNet server</label>
       <input type="text" id="serverUrl" name="serverUrl" spellcheck="false" autocomplete="off" />
       <p class="hint">Usually http://localhost:8000. Another address asks Chrome for permission to reach it.</p>
@@ -50,7 +54,7 @@
       </select>
       <p class="field-message" data-for="censorMethod"></p>
 
-      <label for="failPolicy">When a video cannot be filtered</label>
+      <label for="failPolicy">When a video being held cannot be filtered</label>
       <select id="failPolicy" name="failPolicy">
         <option value="closed">Hold it, and offer to play now (the filter catches up)</option>
       </select>

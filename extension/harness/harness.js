@@ -99,7 +99,8 @@ for (const link of document.querySelectorAll('a[data-query]')) {
 
 // --- Chrome's glue, replaced ------------------------------------------------
 
-const settings = createMemorySettings({ ...DEFAULT_SETTINGS, serverUrl: location.origin, censorMethod: method, offsetMs });
+// Held until ready, unlike the default (D09): the harness is there to time the hold.
+const settings = createMemorySettings({ ...DEFAULT_SETTINGS, holdUntilReady: true, serverUrl: location.origin, censorMethod: method, offsetMs });
 const action = createBadgeRecorder((badge) => {
   badgeView.textContent = badge.text || '(none)';
   badgeView.style.background = badge.color || 'transparent';

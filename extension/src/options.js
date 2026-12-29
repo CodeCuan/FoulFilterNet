@@ -16,6 +16,7 @@ const fields = /** @type {HTMLFormControlsCollection & Record<string, any>} */ (
 /** @param {import('./settings.js').Settings} settings */
 function fill(settings) {
   fields.enabled.checked = settings.enabled;
+  fields.holdUntilReady.checked = settings.holdUntilReady;
   fields.serverUrl.value = settings.serverUrl;
   fields.censorMethod.value = settings.censorMethod;
   fields.failPolicy.value = settings.failPolicy;
@@ -27,6 +28,7 @@ function fill(settings) {
 function read() {
   return {
     enabled: fields.enabled.checked,
+    holdUntilReady: fields.holdUntilReady.checked,
     serverUrl: fields.serverUrl.value,
     censorMethod: fields.censorMethod.value,
     failPolicy: fields.failPolicy.value,

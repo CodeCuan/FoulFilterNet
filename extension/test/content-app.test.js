@@ -254,7 +254,8 @@ async function start({
   };
 
   let settingsListener = null;
-  let currentSettings = { ...DEFAULT_SETTINGS, ...settings };
+  // Most scenarios are about the hold; the default (D09) has its own section.
+  let currentSettings = { ...DEFAULT_SETTINGS, holdUntilReady: true, ...settings };
   const settingsSource = {
     load: () => (settingsNeverLoad ? new Promise(() => {}) : Promise.resolve(currentSettings)),
     subscribe: (listener) => {
@@ -909,6 +910,36 @@ describe('content app: Play now', () => {
     h.overlayCallbacks.onUnfiltered();
     await h.navigate(url(B));
     assert.equal(h.app.state.unfiltered, false);
+  });
+});
+
+describe('content app: playing while the filter gets ready, the default (D09)', () => {
+  const settings = { holdUntilReady: false };
+
+  it('never pauses a video already playing', async () => {
+    const h = await start({ settings, manual: true, playing: true });
+    await h.clock.advance(0);
+    assert.deepEqual([h.video.paused, h.video.pauses], [false, 0]);
+  });
+
+  it('does not start a video the user has paused', async () => {
+    const h = await start({ settings });
+    await h.clock.advance(5000);
+    assert.equal(h.video.plays, 0);
+  });
+
+  it('starts filtering by itself once the service answers', async () => {
+    let up = false;
+    const h = await start({
+      settings,
+      playing: true,
+      server: () => (up ? { ok: true, view: view() } : { ok: false, error: { kind: 'unreachable' } }),
+    });
+    await h.clock.advance(2000);
+    const before = h.badge.text;
+    up = true;
+    await h.clock.advance(2000);
+    assert.deepEqual([before, h.badge.text, h.app.censor.mode, h.video.pauses], ['!', '✓', 'filter', 0]);
   });
 });
 

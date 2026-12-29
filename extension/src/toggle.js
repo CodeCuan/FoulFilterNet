@@ -61,7 +61,7 @@ const STATUS_VIEWS = Object.freeze({
   off: { color: OFF_COLOR, pulse: false, title: 'Off: this video plays unfiltered.' },
   idle: { color: '#5f6368', pulse: false, title: 'Nothing to filter right now.' },
   preparing: { color: '#1a73e8', pulse: true, title: 'Preparing: the video plays when enough has been heard.' },
-  problem: { color: '#d93025', pulse: false, title: 'Something is wrong: the panel over the video says what.' },
+  problem: { color: '#d93025', pulse: false, title: 'Something is wrong: the toolbar button says what.' },
   filtering: { color: '#188038', pulse: false, title: 'Filtering: this part has been heard and swearing is censored.' },
   'catching-up': {
     color: '#e37400',

@@ -78,7 +78,8 @@ const media = (over = {}) => ({
   ...over,
 });
 
-const loaded = (settings = {}) => ({ type: 'settings', settings: { ...DEFAULT_SETTINGS, ...settings } });
+/** Holding until ready, which most of these tests are about; the default (D09) has its own section. */
+const loaded = (settings = {}) => ({ type: 'settings', settings: { ...DEFAULT_SETTINGS, holdUntilReady: true, ...settings } });
 const onPage = (over = {}) => ({ type: 'page', page: page(over) });
 
 /** @param {...unknown} events */
@@ -1846,6 +1847,119 @@ describe('session: the status beside the switch (D07)', () => {
 
   it('is idle during an ad', () => {
     assert.equal(status(answered(watching({ adShowing: true }))), 'idle');
+  });
+});
+
+describe('session: playing while the filter gets ready, the default (D09)', () => {
+  const playing = (...events) => run(loaded({ holdUntilReady: false }), onPage(), ...events);
+  const derive = (state, m = media()) => deriveSession(state, m);
+  const doormanStarting = {
+    type: 'launcher',
+    launcher: { reachable: true, desired: 'on', container: 'starting', ready: false, detail: null },
+  };
+
+  it('does not hold before the first answer', () => {
+    assert.equal(derive(playing()).gate.action, 'none');
+  });
+
+  it('shows no overlay before the first answer', () => {
+    assert.equal(derive(playing()).overlay.visible, false);
+  });
+
+  it('is catching up before the first answer', () => {
+    assert.equal(derive(playing()).toggle.status, 'catching-up');
+  });
+
+  it('says catching up on the badge', () => {
+    assert.equal(derive(playing()).badge.text, '»');
+  });
+
+  it('filters all the while, so a Hit is censored as soon as it is known', () => {
+    assert.equal(derive(playing()).mode, 'filter');
+  });
+
+  it('heartbeats, so the filter can catch up', () => {
+    assert.equal(shouldHeartbeat(playing()), true);
+  });
+
+  it('is filtering once the playhead is heard', () => {
+    const d = derive(answered(playing()), media({ position: 10 }));
+    assert.deepEqual([d.toggle.status, d.badge.text], ['filtering', '✓']);
+  });
+
+  it('does not hold a playhead ahead of what is heard', () => {
+    assert.equal(derive(answered(playing()), media({ position: 100 })).gate.action, 'none');
+  });
+
+  it('applies to the next video too', () => {
+    assert.equal(derive(reduceSession(playing(), onPage({ generation: 2, videoId: B }))).gate.action, 'none');
+  });
+
+  it('does not hold while Doorman starts the service', () => {
+    const s = playing(doormanStarting);
+    assert.deepEqual([isWaitingForLauncher(s), derive(s).gate.action], [true, 'none']);
+  });
+
+  it('is catching up, not in trouble, while Doorman starts the service', () => {
+    assert.equal(derive(playing(doormanStarting)).toggle.status, 'catching-up');
+  });
+
+  it('releases a video already held when the setting is turned off', () => {
+    const s = reduceSession(watching(), loaded({ holdUntilReady: false }));
+    const { action, resume } = derive(s, media({ heldByUs: true, paused: true })).gate;
+    assert.deepEqual([action, resume], ['release', true]);
+  });
+
+  it('does not hold when the service is unreachable', () => {
+    assert.equal(derive(errored(playing())).gate.action, 'none');
+  });
+
+  it('says so on the dot, since no overlay does', () => {
+    assert.equal(derive(errored(playing())).toggle.status, 'problem');
+  });
+
+  it('says so on the badge', () => {
+    assert.equal(derive(errored(playing())).badge.text, '!');
+  });
+
+  it('gives the reason in the badge title', () => {
+    assert.match(derive(errored(playing())).badge.title, /not reachable.*unfiltered/);
+  });
+
+  it('is still filtering through an error where the playhead is heard', () => {
+    const s = failTimes(answered(playing()), ERROR_TOLERANCE);
+    assert.equal(derive(s, media({ position: 10 })).toggle.status, 'filtering');
+  });
+
+  it('recovers from the error once answered', () => {
+    assert.equal(derive(answered(errored(playing())), media({ position: 10 })).toggle.status, 'filtering');
+  });
+
+  it('says a failed video plays unfiltered', () => {
+    const s = answered(playing(), view({ state: 'failed', coverage: [], hits: [] }));
+    assert.match(derive(s).badge.title, /could not prepare/);
+  });
+
+  it('passes on the advice for a failed video, which no overlay gives', () => {
+    const s = answered(playing(), view({ state: 'failed', failureKind: 'js_runtime_missing', coverage: [], hits: [] }));
+    assert.match(derive(s).badge.title, /Install Deno/);
+  });
+
+  it('passes on the advice for sound that could not be routed', () => {
+    assert.match(derive(reduceSession(playing(), audioFailed)).badge.title, /Reload the page/);
+  });
+
+  it('still has words for an error once the video has ended', () => {
+    assert.match(derive(errored(playing()), media({ ended: true })).badge.title, /^FoulFilter.*unfiltered/);
+  });
+
+  it('never claims to filter when the sound could not be routed, whatever has been heard', () => {
+    const s = reduceSession(answered(playing()), audioFailed);
+    assert.deepEqual([derive(s).gate.action, derive(s).badge.text], ['none', '!']);
+  });
+
+  it('still holds for a suspended context, which would play in silence', () => {
+    assert.equal(derive(playing(audioSuspended)).gate.reason, 'audio-suspended');
   });
 });
 
