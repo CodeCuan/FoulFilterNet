@@ -19,8 +19,9 @@ namespace FoulFilterNet.Domain;
 /// under crosstalk, and a Word carries no record of which pass heard it.
 /// </para>
 /// <para>
-/// <b>Which Hits.</b> One whose phrase normalizes to a single token on the
-/// Priority Word List. A window the merger fused carries its phrases joined
+/// <b>Which Hits.</b> One whose phrase has a word on the Priority Word List, alone
+/// or among others: the swear in "fuck off" is timed no better than a bare one, so a
+/// phrase must not be cut tighter than its swear. A window the merger fused carries its phrases joined
 /// with <c>+</c>; it counts when any of them does (Smart Cut re-pads such
 /// windows).
 /// </para>
@@ -132,7 +133,7 @@ public sealed class CutPadding
 
     /// <summary>
     /// True when <paramref name="phrase"/> (or, for a merged window, any of
-    /// its <c>+</c>-joined phrases) normalizes to one token on the list.
+    /// its <c>+</c>-joined phrases) has a word on the list.
     /// </summary>
     public bool IsPriority(string phrase)
     {
@@ -146,7 +147,7 @@ public sealed class CutPadding
         foreach (var part in phrase.Split('+'))
         {
             var tokens = Tokenizer.Tokenize(part);
-            if (tokens.Count == 1 && PriorityWords.Contains(tokens[0]))
+            if (tokens.Any(PriorityWords.Contains))
             {
                 return true;
             }

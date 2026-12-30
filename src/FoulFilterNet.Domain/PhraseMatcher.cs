@@ -95,6 +95,14 @@ public static class PhraseMatcher
     }
 
     /// <summary>
+    /// True when <paramref name="phrase"/> is <paramref name="part"/> or holds it as
+    /// whole words: "fuck off" holds "fuck", "class act" does not hold "ass". Both
+    /// already normalized.
+    /// </summary>
+    public static bool Holds(string phrase, string part) =>
+        $" {phrase} ".Contains($" {part} ", StringComparison.Ordinal);
+
+    /// <summary>
     /// Every n-gram of one to <see cref="BadWordsList.MaxPhraseWords"/> tokens
     /// that is on the list, longest first and then deduped.
     /// </summary>

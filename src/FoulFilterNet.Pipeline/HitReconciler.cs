@@ -18,7 +18,7 @@ namespace FoulFilterNet.Pipeline;
 /// </para>
 /// <para>
 /// A Candidate is therefore covered only when an aligned Hit of the same phrase
-/// actually sits near its estimated window. Both halves of that matter: position
+/// (or a longer one holding it) actually sits near its estimated window. Both halves of that matter: position
 /// alone would let one word's Hit suppress a different word's Candidate at the
 /// same moment, and the phrase alone is what the Python got wrong.
 /// </para>
@@ -89,7 +89,10 @@ public sealed class HitReconciler
         ArgumentNullException.ThrowIfNull(words);
         ArgumentNullException.ThrowIfNull(badWords);
 
-        var aligned = PhraseMatcher.FindHits(words, badWords);
+        var aligned = PhraseMatcher
+            .FindHits(words, badWords)
+            .Select(hit => ReachBackFromTheSwear(hit, words))
+            .ToList();
 
         var hits = new List<Hit>(aligned.Count + candidates.Count);
         hits.AddRange(aligned);
@@ -111,12 +114,42 @@ public sealed class HitReconciler
         return [.. hits.OrderBy(hit => hit.Start)];
     }
 
+    /// <summary>
+    /// Starts a phrase early enough for a priority word in it that collapsed to a
+    /// point. <see cref="CutPadding.Widen"/> grows a short Hit back from its end,
+    /// which in "fuck off" is the end of "off", not of the word that needs the room.
+    /// </summary>
+    private Hit ReachBackFromTheSwear(Hit hit, IReadOnlyList<Word> words)
+    {
+        if (hit.WordIndex is not { } first || !_padding.IsPriority(hit.Phrase))
+        {
+            return hit;
+        }
+
+        var start = hit.Start;
+        var length = hit.Phrase.Count(c => c == ' ') + 1;
+        for (var i = first; length > 1 && i < first + length; i++)
+        {
+            if (_padding.IsPriority(words[i].Text))
+            {
+                start = Math.Min(start, words[i].End - _padding.PriorityMinimumSeconds);
+            }
+        }
+
+        return hit with
+        {
+            Start = Times.Round(Math.Max(0.0, start)),
+        };
+    }
+
     private bool IsCovered(Candidate candidate, IReadOnlyList<Hit> aligned)
     {
         var tolerance = ToleranceFor(candidate.Phrase);
         foreach (var hit in aligned)
         {
-            if (!string.Equals(hit.Phrase, candidate.Phrase, StringComparison.Ordinal))
+            // A phrase's Hit also cuts the swear inside it. Words run on across
+            // Segments and Candidates do not, so the two can differ in this way.
+            if (!PhraseMatcher.Holds(hit.Phrase, candidate.Phrase))
             {
                 continue;
             }

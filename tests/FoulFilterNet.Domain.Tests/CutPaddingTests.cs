@@ -55,8 +55,12 @@ public class WhenAPhraseIsOnThePriorityWordList
     public void DoesNotCountAnUnlistedWord() => _padding.IsPriority("damn").ShouldBeFalse();
 
     [Fact]
-    public void DoesNotCountAPhraseThatOnlyContainsAListedWord() =>
-        _padding.IsPriority("fucking hell").ShouldBeFalse();
+    public void CountsAPhraseHoldingAListedWord() =>
+        _padding.IsPriority("fucking hell").ShouldBeTrue();
+
+    [Fact]
+    public void DoesNotCountAPhraseOfUnlistedWords() =>
+        _padding.IsPriority("go to hell").ShouldBeFalse();
 
     // A merged window joins its phrases with '+'; it holds a priority word.
     [Fact]

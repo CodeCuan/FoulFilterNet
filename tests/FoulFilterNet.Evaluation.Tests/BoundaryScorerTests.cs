@@ -326,3 +326,33 @@ internal static class Fixtures
     public static FixtureTruth Single(string phrase, double start, double end) =>
         new("fixture.mp3", "audio", 10, [new PlantedSpan(phrase, start, end)]);
 }
+
+/// <summary>
+/// A swear marked before its phrase was on the Bad Words List: the cut is now
+/// reported as the phrase, and it is still that swear's cut.
+/// </summary>
+public sealed class AReportOfAPhraseHoldingThePlant
+{
+    private readonly FixtureScore _score;
+
+    public AReportOfAPhraseHoldingThePlant()
+    {
+        _score = Score("fuck off");
+    }
+
+    private static FixtureScore Score(string reported) =>
+        BoundaryScorer.Score(
+            Fixtures.Single("fuck", 1.000, 1.400),
+            [new Hit(reported, 1.000, 1.700)],
+            ScoringRules.FinalHits
+        );
+
+    [Fact]
+    public void FindsThePlant() => _score.Spans[0].Found.ShouldBeTrue();
+
+    [Fact]
+    public void IsNotAFalsePositive() => _score.FalsePositives.ShouldBeEmpty();
+
+    [Fact]
+    public void DoesNotMatchPartOfAWord() => Score("fuckery off").Spans[0].Found.ShouldBeFalse();
+}

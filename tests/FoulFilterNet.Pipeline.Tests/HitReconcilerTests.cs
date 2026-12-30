@@ -405,3 +405,106 @@ public class WhenTheReconcilerIsGivenPriorityPadding
     public void AtThisDistanceAPriorityFallbackWouldHaveMergedAnyway() =>
         _hadBothBeenKept.Count.ShouldBe(1);
 }
+
+/// <summary>
+/// The aligned words run on across Segments and the Candidates do not, so a phrase
+/// split between two Segments is a Candidate for the swear alone. The phrase's Hit
+/// already cuts it.
+/// </summary>
+public class WhenAPhraseWasAlignedOverASwearHeardAlone
+{
+    private static readonly BadWordsList BadWords = BadWordsList.FromLines(["fuck", "fuck off"]);
+
+    private readonly IReadOnlyList<Hit> _hits;
+
+    public WhenAPhraseWasAlignedOverASwearHeardAlone()
+    {
+        _hits = Reconcile();
+
+        _hits.ShouldNotBeNull();
+    }
+
+    private static IReadOnlyList<Hit> Reconcile() =>
+        new HitReconciler().Reconcile(
+            PhraseMatcher.FindCandidates(
+                [new Segment(2.0, 2.4, "fuck"), new Segment(2.4, 2.8, "off")],
+                BadWords
+            ),
+            [new Word("fuck", 2.0, 2.4), new Word("off", 2.4, 2.8)],
+            BadWords
+        );
+
+    [Fact]
+    public void CutsItOnce() => _hits.Count.ShouldBe(1);
+
+    [Fact]
+    public void KeepsThePhrase() => _hits[0].Phrase.ShouldBe("fuck off");
+
+    [Fact]
+    public void StillCensorsASwearThePhraseIsNowhereNear() =>
+        new HitReconciler()
+            .Reconcile(
+                [new Candidate("fuck", 0, 9.0, 9.4)],
+                [new Word("fuck", 2.0, 2.4), new Word("off", 2.4, 2.8)],
+                BadWords
+            )
+            .Count.ShouldBe(2);
+
+    [Fact]
+    public void DoesNotTakeAPartOfAWordForTheSwear() =>
+        new HitReconciler()
+            .Reconcile(
+                [new Candidate("ass", 0, 2.0, 2.4)],
+                [new Word("class", 2.0, 2.2), new Word("act", 2.2, 2.4)],
+                BadWordsList.FromLines(["ass", "class act"])
+            )
+            .Count.ShouldBe(2);
+}
+
+/// <summary>
+/// A priority word is taken to be at least 0.64 s long because crosstalk collapses
+/// its timing. Inside a phrase it is the swear that collapsed, not the phrase, so the
+/// minimum is measured back from the swear's own end: a phrase must never cut less
+/// than the swear in it would have.
+/// </summary>
+public class WhenThePriorityWordInAPhraseCollapsedToAPoint
+{
+    private static readonly CutPadding Padding = CutPadding.ForPriorityWords(
+        PriorityWordList.Default
+    );
+
+    private static readonly IReadOnlyList<Word> Words =
+    [
+        new Word("what", 3.90, 4.00),
+        new Word("the", 4.00, 4.10),
+        new Word("fuck", 4.16, 4.17),
+        new Word("up", 4.17, 4.60),
+    ];
+
+    private readonly Hit _phrase;
+    private readonly Hit _alone;
+
+    public WhenThePriorityWordInAPhraseCollapsedToAPoint()
+    {
+        _phrase = CutFor("the fuck up");
+        _alone = CutFor("fuck");
+
+        _phrase.Phrase.ShouldBe("the fuck up");
+    }
+
+    private static Hit CutFor(string entry) =>
+        new HitMerger(Padding)
+            .Merge(new HitReconciler(Padding).Reconcile([], Words, BadWordsList.FromLines([entry])))
+            .ShouldHaveSingleItem();
+
+    [Fact]
+    public void StartsNoLaterThanTheSwearAlone() =>
+        _phrase.Start.ShouldBeLessThanOrEqualTo(_alone.Start);
+
+    [Fact]
+    public void EndsAfterTheWholePhrase() => _phrase.End.ShouldBe(5.10, 0.0001);
+
+    [Fact]
+    public void LeavesAPhraseWithNoPriorityWordWhereItWasHeard() =>
+        CutFor("what the").Start.ShouldBe(3.75, 0.0001);
+}

@@ -99,7 +99,7 @@ default**.
 
 **Hits on priority words are cut wider.** Word timestamps under crosstalk are
 loose — a masked word can collapse to a 10 ms point up to 0.47 s after it was
-spoken — so a Hit whose phrase is a priority word is grown backward from its
+spoken — so a Hit that is or contains a priority word is grown backward from its
 reported end to at least 0.64 s (`Transcription:PriorityMinimumCutSeconds`) and
 then padded 0.25 s before and 0.5 s after (`Transcription:PriorityPaddingPre`
 and `PriorityPaddingPost`), instead of the usual 0.15 s / 0.25 s. A typical
@@ -164,7 +164,10 @@ Linux — unless `Storage:BadWordsPath` says otherwise. Nothing is seeded there;
 the original's
 [`data/bad_words.example.txt`](https://github.com/therealmichaelberna/FoulFilter/blob/main/data/bad_words.example.txt)
 is a template. One word or phrase per line, `#` starts a comment, matching is case-
-and punctuation-insensitive, and phrases of up to three words are supported.
+and punctuation-insensitive, and phrases of up to three words are supported. Phrases
+are looked for first: with both `fuck` and `fuck off` on the list, "fuck off" is one
+cut over both words, and a "fuck" anywhere else is still cut by itself. A longer line
+is ignored.
 
 The data directory also holds `uploads/`, `outputs/`, `scratch/`,
 `watch-audio/`, `flags/` and the transcript cache `transcripts/`. On startup Web

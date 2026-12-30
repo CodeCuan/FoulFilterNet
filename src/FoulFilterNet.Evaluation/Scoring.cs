@@ -160,7 +160,8 @@ public sealed record FixtureScore(
 /// <para>
 /// A report can be claimed once per phrase it carries. A raw hit carries one;
 /// a window the merger fused carries every phrase joined into it with <c>+</c>,
-/// because it really does cover each of those plants.
+/// because it really does cover each of those plants. A phrase carries the words
+/// in it too: "fuck off" is the cut of a "fuck" marked before the phrase was listed.
 /// </para>
 /// <para>
 /// With a <see cref="ScoredRegion"/>, a report whose midpoint is outside it is
@@ -316,9 +317,22 @@ public static class BoundaryScorer
     private static Dictionary<string, int> PhrasesCarried(Hit report) =>
         report
             .Phrase.Split('+')
-            .Select(Tokenizer.Normalize)
+            .SelectMany(PartsOf)
             .GroupBy(phrase => phrase, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+
+    /// <summary>A phrase and every shorter run of whole words in it.</summary>
+    private static IEnumerable<string> PartsOf(string phrase)
+    {
+        var tokens = Tokenizer.Tokenize(phrase);
+        for (var start = 0; start < tokens.Count; start++)
+        {
+            for (var end = start + 1; end <= tokens.Count; end++)
+            {
+                yield return string.Join(' ', tokens.Skip(start).Take(end - start));
+            }
+        }
+    }
 
     /// <summary>Seconds between two spans; zero when they overlap.</summary>
     private static double Gap(PlantedSpan planted, Hit report) =>
