@@ -140,14 +140,29 @@ public sealed record PriorityTuning
     /// tuning for those words, <see cref="HitPadding.Default"/> for everything
     /// else. An empty list is <see cref="CutPadding.Default"/>.
     /// </summary>
+    /// <remarks>
+    /// A Hit whose timing is believed is cut closer only while the padding and the
+    /// minimum are the shipped ones: whoever set wider cuts by hand asked for them on
+    /// every Hit.
+    /// </remarks>
     public CutPadding PaddingFor(PriorityWordList priorityWords)
     {
         ArgumentNullException.ThrowIfNull(priorityWords);
 
         return priorityWords.IsEmpty
             ? CutPadding.Default
-            : new CutPadding(HitPadding.Default, priorityWords, Padding, MinimumCutSeconds);
+            : new CutPadding(
+                HitPadding.Default,
+                priorityWords,
+                Padding,
+                MinimumCutSeconds,
+                IsShippedPadding ? CutPadding.DefaultBelievedPadding : null
+            );
     }
+
+    private bool IsShippedPadding =>
+        Padding == CutPadding.DefaultPriorityPadding
+        && MinimumCutSeconds.Equals(CutPadding.DefaultPriorityMinimumSeconds);
 
     /// <summary>
     /// <paramref name="value"/> as a number of seconds: zero (which is also how

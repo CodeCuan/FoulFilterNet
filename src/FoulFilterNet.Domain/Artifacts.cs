@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace FoulFilterNet.Domain;
 
 /// <summary>
@@ -28,6 +30,14 @@ public sealed record Hit(string Phrase, double Start, double End, int? WordIndex
 {
     /// <summary>Window length in seconds.</summary>
     public double Duration => End - Start;
+
+    /// <summary>
+    /// Its priority word was timed at a length someone could have said it in, so it may
+    /// be cut closely (<see cref="CutPadding.Believes"/>). A note from the reconciler to
+    /// the merger, which spends it: false on a finished window, and never written out.
+    /// </summary>
+    [JsonIgnore]
+    public bool TimingBelieved { get; init; }
 }
 
 /// <summary>

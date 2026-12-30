@@ -47,7 +47,15 @@ public sealed record EvaluationRunInfo
             : string.Create(
                 CultureInfo.InvariantCulture,
                 $"{padding.PriorityWords.Count} priority word(s): at least {padding.PriorityMinimumSeconds:0.00} s, padded {padding.Priority.Pre:0.00}/{padding.Priority.Post:0.00} s"
-            );
+            )
+                + (
+                    padding.Believed is { } believed
+                        ? string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"; {believed.Pre:0.00}/{believed.Post:0.00} s when its timing is believed"
+                        )
+                        : string.Empty
+                );
     }
 }
 

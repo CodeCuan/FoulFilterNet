@@ -103,8 +103,18 @@ spoken — so a Hit that is or contains a priority word is grown backward from i
 reported end to at least 0.64 s (`Transcription:PriorityMinimumCutSeconds`) and
 then padded 0.25 s before and 0.5 s after (`Transcription:PriorityPaddingPre`
 and `PriorityPaddingPost`), instead of the usual 0.15 s / 0.25 s. A typical
-F-word cut is about 1.4 s long rather than 0.8 s. Every other word keeps the
-ordinary padding, so nothing else about your output changes.
+F-word cut made this way is about 1.4 s long rather than 0.8 s. Every other word
+keeps the ordinary padding.
+
+**Unless the timing can be believed.** A priority word timed at 0.25 s or longer was
+not one crosstalk collapsed, so it is padded 0.2 s / 0.45 s and not grown: about 1 s
+in all. "motherfucker" is never believed, because it can be timed from its second
+half. This applies only while the three numbers above are the shipped ones; change
+any of them and every priority word is cut the way you set.
+
+**No single word is taken to be longer than 1 s**, on the priority list or not. The
+aligner sometimes stretches a word over the silence before it, so only its last
+second is cut.
 
 **The five tuning numbers are configuration**, in the same `Transcription`
 section: the three above, and the sub-window length and step

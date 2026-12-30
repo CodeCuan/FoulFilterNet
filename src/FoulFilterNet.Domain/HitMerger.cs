@@ -57,14 +57,21 @@ public sealed class HitMerger
                 continue;
             }
 
-            var (widenedStart, end) = _padding.Widen(hit.Phrase, hit.Start, hit.End);
+            var (widenedStart, end) = _padding.Widen(hit);
             var start = Math.Max(0.0, widenedStart);
             if (end <= start)
             {
                 continue;
             }
 
-            padded.Add(hit with { Start = Times.Round(start), End = Times.Round(end) });
+            padded.Add(
+                hit with
+                {
+                    Start = Times.Round(start),
+                    End = Times.Round(end),
+                    TimingBelieved = false,
+                }
+            );
         }
 
         return Rejoin(padded);

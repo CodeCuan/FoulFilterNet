@@ -94,7 +94,8 @@ dotnet run -c Release --project src/FoulFilterNet.Evaluation -- --work <scratch>
 ```
 
 Current scores on this machine, to be matched or beaten: crosstalk **29/33
-detected, 26/33 covered, 0 false positives, 40.328 s censored** (X06 traded
+detected, 26/33 covered, 0 false positives, 37.858 s censored** (43.448 s before
+X09, with the user's list as it is since 2026-12-30: its phrases are cut whole; X06 traded
 one covered edge case for narrower F-word cuts; 27/33 is what the old 0.8 s
 minimum bought); original
 **11/11 detected, 11/11 covered, 2 false positives (1 expected), 11.383 s

@@ -76,6 +76,9 @@ words are cut wider.
    to listen to. Crosstalk coverage 27 → 26/33 (`ct_edge_0_1000ms` starts
    0.112 s uncovered), censored 44.2 → 40.3 s; the guard is back to 1 s.
    `Transcription:PriorityMinimumCutSeconds=0.8` restores the measured value.)*
+   *(X09: a priority word timed at 0.25 s or longer is padded 0.2 s / 0.45 s with no
+   minimum, and no single word is taken to be longer than 1 s. Crosstalk coverage
+   stays 26/33.)*
 5. **`Transcript.CurrentVersion` is bumped to 2**, so a transcript made without
    the pass is not resumed as though it had it.
 6. **The five numbers above are configuration, not constants** (X05):

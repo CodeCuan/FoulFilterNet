@@ -89,17 +89,17 @@ public sealed class HitReconciler
         ArgumentNullException.ThrowIfNull(words);
         ArgumentNullException.ThrowIfNull(badWords);
 
-        var aligned = PhraseMatcher
-            .FindHits(words, badWords)
-            .Select(hit => ReachBackFromTheSwear(hit, words))
-            .ToList();
+        var heard = PhraseMatcher.FindHits(words, badWords);
+        var aligned = heard.Select(hit => Settle(hit, words)).ToList();
 
         var hits = new List<Hit>(aligned.Count + candidates.Count);
         hits.AddRange(aligned);
 
         foreach (var candidate in candidates)
         {
-            if (IsCovered(candidate, aligned))
+            // Against the times as heard too: a stretched word is cut from its last
+            // second only, and its own estimate can land in what was left off.
+            if (IsCovered(candidate, aligned) || IsCovered(candidate, heard))
             {
                 continue;
             }
@@ -112,6 +112,38 @@ public sealed class HitReconciler
         // OrderBy is stable, so an aligned Hit stays ahead of a fallback that
         // starts at the same instant.
         return [.. hits.OrderBy(hit => hit.Start)];
+    }
+
+    /// <summary>
+    /// The Hit as it is to be cut: a single word no longer than anyone would say it, a
+    /// phrase reaching back for a swear that collapsed, and a note when the timing of
+    /// every priority word in it is believed.
+    /// </summary>
+    private Hit Settle(Hit hit, IReadOnlyList<Word> words)
+    {
+        if (hit.WordIndex is not { } first)
+        {
+            return hit;
+        }
+
+        var length = hit.Phrase.Count(c => c == ' ') + 1;
+        if (length == 1 && hit.Duration > CutPadding.LongestWordSeconds)
+        {
+            hit = hit with { Start = Times.Round(hit.End - CutPadding.LongestWordSeconds) };
+        }
+
+        if (!_padding.IsPriority(hit.Phrase))
+        {
+            return hit;
+        }
+
+        var swears = words.Skip(first).Take(length).Where(word => _padding.IsPriority(word.Text));
+        return swears.All(_padding.Believes)
+            ? hit with
+            {
+                TimingBelieved = true,
+            }
+            : ReachBackFromTheSwear(hit, words);
     }
 
     /// <summary>

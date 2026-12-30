@@ -116,7 +116,8 @@ empty list turns the pass off. It does **not** decide what is censored — the B
 Words List does — only what is listened for a second time. A Hit whose phrase is
 on this list is also cut wider: grown backward from its reported end to 0.64 s,
 then padded 0.25 s / 0.5 s instead of 0.15 s / 0.25 s, because crosstalk
-timestamps are loose. Those three numbers are configuration too
+timestamps are loose. One timed at a believable length (0.25 s or more) is padded
+0.2 s / 0.45 s instead and not grown. Those first three numbers are configuration too
 (`Transcription:PriorityMinimumCutSeconds`, `PriorityPaddingPre`,
 `PriorityPaddingPost`), and Watch's Coverage guard follows them.
 _Avoid_: whitelist, prompt list, priority queue
