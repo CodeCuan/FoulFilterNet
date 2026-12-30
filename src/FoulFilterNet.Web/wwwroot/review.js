@@ -104,6 +104,8 @@ export function createReviewPage({ document, window, root, api, player, ask, new
   const work = new Map();
   let audio = { id: null, state: 'none', error: null, samples: null, rate: 1 };
   let mode = 'original';
+  /** Kept from clip to clip: whoever marks by ear wants it slow each time. */
+  let speed = 1;
   let busy = false;
   let savedId = null;
   let polls = 0;
@@ -194,6 +196,10 @@ export function createReviewPage({ document, window, root, api, player, ask, new
 
     ui.play = button('Play', togglePlay, 'play', { title: 'Space' });
     ui.modes = el('div', { class: 'segments', role: 'group', 'aria-label': 'Listen to' });
+    ui.speeds = model.SPEEDS.map(({ rate, label, name }) => ({
+      rate, node: button(label, () => setSpeed(rate), 'plain', { 'aria-label': name, title: `${name} ( , and . step it )` }),
+    }));
+    ui.speed = el('div', { class: 'segments', role: 'group', 'aria-label': 'Speed' }, ...ui.speeds.map(({ node }) => node));
     ui.time = el('span', { class: 'muted small' });
     ui.canvas = el('canvas', { 'aria-hidden': 'true' });
     ui.wave = el('div', { class: 'wave', onpointerdown: pressWave }, ui.canvas);
@@ -227,6 +233,19 @@ export function createReviewPage({ document, window, root, api, player, ask, new
       ui.overviewWindow,
     );
 
+    ui.markTask = el('div', { class: 'task', role: 'status' });
+    ui.markStart = button('Swear starts here', () => edgeAtPlayhead('start'), 'mark-start', { title: '[' });
+    ui.markEnd = button('Swear ends here', () => edgeAtPlayhead('end'), 'mark-end', { title: ']' });
+    ui.useSelection = button('This is the swear', useSelection, 'mark-both');
+    ui.hearSwear = button('Hear just the swear', hearSwear);
+    ui.saveNext = button('Save and next', saveAndNext, 'save-next');
+    ui.markBar = el(
+      'section',
+      { class: 'panel mark-bar', 'aria-label': 'Mark the swear' },
+      ui.markTask,
+      el('div', { class: 'row' }, ui.markStart, ui.markEnd, ui.useSelection, ui.hearSwear, el('span', { class: 'grow' }), ui.saveNext),
+      el('div', { class: 'muted small' }, 'Press them while it plays, or drag across the swear on the waveform. Keys: Space plays, [ starts, ] ends, comma and full stop change the speed.'),
+    );
     ui.stretch = el('span');
     ui.cutsHeading = el('h3');
     ui.cutCards = el('div', { class: 'cards' });
@@ -280,6 +299,7 @@ export function createReviewPage({ document, window, root, api, player, ask, new
         'div',
         { class: 'row' },
         ui.play,
+        ui.speed,
         ui.modes,
         ui.time,
         el('span', { class: 'grow' }),
@@ -295,6 +315,7 @@ export function createReviewPage({ document, window, root, api, player, ask, new
       ),
       ui.wave,
       ui.overview,
+      ui.markBar,
       el(
         'div',
         { class: 'row legend muted small' },
@@ -750,8 +771,27 @@ export function createReviewPage({ document, window, root, api, player, ask, new
 
   function edgeAtPlayhead(side) {
     const entry = current();
-    if (entry.chosen === null) return say('Select a swear first, or add one.', { error: true });
-    change(model.setEdgeAtPlayhead(entry.judge, entry.draft, entry.chosen, side, playheadNow()));
+    const placed = model.placeEdge(entry.judge, entry.draft, entry.chosen, side, playheadNow());
+    if (!placed) return say('Select a swear first, or drag across another one.', { error: true });
+    place(placed);
+  }
+
+  function useSelection() {
+    const entry = current();
+    const placed = model.placeSpan(entry.judge, entry.draft, entry.chosen, entry.selection);
+    if (!placed) return addSwear();
+    entry.selection = null;
+    place(placed);
+  }
+
+  /** Takes a swear just placed, and goes on to the next once it has both its edges. */
+  function place({ draft, id }) {
+    const entry = current();
+    const before = model.findMark(entry.draft, id);
+    const wasPlaced = !!before && before.startSet && before.endSet;
+    entry.chosen = id;
+    change(draft);
+    if (!wasPlaced) choose(model.nextToPlace(entry.judge, entry.draft, id));
   }
 
   // --- Listening ----------------------------------------------------------
@@ -810,6 +850,18 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     if (player.playing) return pause();
     if (!entry?.draft) return;
     playRange(model.playRange(entry.playhead, entry.draft.region, entry.judge.duration, entry.selection));
+  }
+
+  function setSpeed(next) {
+    speed = next;
+    player.setRate(next);
+    renderPlaying();
+  }
+
+  function hearSwear() {
+    const { start, end } = model.findMark(current().draft, current().chosen);
+    show(start, end);
+    playRange({ from: start, to: end }, { peek: true });
   }
 
   function setMode(next) {
@@ -914,6 +966,7 @@ export function createReviewPage({ document, window, root, api, player, ask, new
         entry.selection = { from: model.round(Math.min(began, now)), to: model.round(Math.max(began, now)) };
         renderBoard();
         renderAdd();
+        renderMarkBar();
       },
       done: (e, moved) => {
         if (moved || e.type === 'pointercancel') return;
@@ -1053,6 +1106,16 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     await send(model.reviewBody(judge, draft));
   }
 
+  async function saveAndNext() {
+    const { id } = flag;
+    await saveReview();
+    if (savedId !== id || openId !== id) return;
+    const next = model.nextToReview(flags, id);
+    if (!next) return;
+    window.location.hash = next.id;
+    say('Saved. This is the next one.');
+  }
+
   async function saveSilent() {
     const id = flag.id;
     const entry = current();
@@ -1127,6 +1190,7 @@ export function createReviewPage({ document, window, root, api, player, ask, new
       renderMarks();
       renderAdd();
       renderSaving();
+      renderMarkBar();
     }
     renderCompared();
     renderPlaying();
@@ -1445,6 +1509,7 @@ export function createReviewPage({ document, window, root, api, player, ask, new
 
   function renderPlaying() {
     setText(ui.play, player.playing ? 'Pause' : 'Play');
+    for (const { rate, node } of ui.speeds) node.setAttribute('aria-pressed', String(rate === speed));
     ui.play.disabled = audio.state !== 'ready';
     const variants = flag ? model.variantsToShow(flag) : [];
     const modes = [
@@ -1748,6 +1813,36 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     setText(ui.save, silent ? 'Save as a review instead' : unchanged ? 'Review saved' : flag.review ? 'Save changed review' : 'Save review');
   }
 
+  /** Under the waveform: what to do next, and the buttons that do it. */
+  function renderMarkBar() {
+    const { judge, draft, baseline, chosen, selection } = current();
+    const mark = model.liveMarks(judge, draft).find((m) => m.id === chosen);
+    const [cut] = model.unjudged(judge, draft);
+    const stops = model.blockers(judge, draft);
+    const starts = '“Swear starts here”';
+    const ends = '“Swear ends here”';
+    let task;
+    if (selection) task = 'You have dragged across part of the clip. Play plays just that.';
+    else if (mark && !mark.startSet && !mark.endSet) task = `Play it, then press ${starts} where ${model.title(mark)} begins and ${ends} where it stops.`;
+    else if (mark && !mark.endSet) task = `Now press ${ends} where ${model.title(mark)} stops.`;
+    else if (mark && !mark.startSet) task = `Now press ${starts} where ${model.title(mark)} begins.`;
+    else if (!mark && cut !== undefined) {
+      const { start, phrases, phrase } = judge.cuts[cut];
+      task = `Play it, then press ${starts} where “${phrases.join(' + ') || phrase}” (near ${seconds(start)}) begins and ${ends} where it stops.`;
+    } else if (mark) {
+      task = `${model.title(mark)} is marked: ${seconds(mark.start)} to ${seconds(mark.end)}, ${(mark.end - mark.start).toFixed(2)} s.`;
+      if (stops.length > 0) task += ` ${stops[0].text}`;
+    } else task = `If you hear a swear here, press ${starts} where it begins and ${ends} where it stops.`;
+    setText(ui.markTask, task);
+    ui.useSelection.hidden = !selection;
+    ui.markStart.hidden = ui.markEnd.hidden = !!selection;
+    ui.hearSwear.hidden = !!selection;
+    ui.hearSwear.disabled = !mark || audio.state !== 'ready';
+    const unchanged = flag.review?.outcome === 'marked' && !model.isDirty(judge, draft, baseline);
+    ui.saveNext.disabled = busy || stops.length > 0 || unchanged;
+    setText(ui.saveNext, unchanged ? 'Saved' : model.nextToReview(flags, flag.id) ? 'Save and next' : 'Save');
+  }
+
   /** Takes the user to what a line under "Before you can save" is about. */
   function goTo({ cut, mark, side }) {
     if (cut !== undefined) {
@@ -1813,6 +1908,8 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     if (what === 'play') { if (!event.repeat) togglePlay(); }
     else if (what === 'undo') undo();
     else if (what === 'remove') { if (current().chosen !== null) removeSwear(current().chosen); }
+    else if (what === 'slower') setSpeed(model.stepSpeed(speed, -1));
+    else if (what === 'faster') setSpeed(model.stepSpeed(speed, 1));
     else edgeAtPlayhead(what);
   }
 

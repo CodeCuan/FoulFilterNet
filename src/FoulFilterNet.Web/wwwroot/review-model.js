@@ -340,6 +340,68 @@ export function setEdgeAtPlayhead(judge, draft, id, side, playhead) {
   return moveMarkEdge(judge, draft, id, side, at);
 }
 
+const isPlaced = (mark) => mark.startSet && mark.endSet;
+
+/** Cuts in the region that have no verdict yet. */
+export const unjudged = (judge, draft) =>
+  cutsToJudge(judge, draft.region).filter((index) => !draft.verdicts[index]);
+
+/** Judges a cut to be a swear cut badly, which is what placing its edges by hand says. */
+function takeCut(judge, draft, index) {
+  const next = setVerdict(judge, draft, index, 'timing');
+  const own = next.marks.filter((mark) => mark.cut === index);
+  const mark = own.find((m) => !isPlaced(m)) ?? own[0];
+  return mark ? { draft: next, id: mark.id } : null;
+}
+
+const chosenMark = (judge, draft, id) => liveMarks(judge, draft).find((mark) => mark.id === id);
+
+/**
+ * Puts one edge of a swear at `time` with nothing asked first: of the one chosen, or
+ * else of the nearest cut not judged yet, or else of a new one where there are none.
+ * Returns the draft and the swear's id, or null when it cannot tell which is meant.
+ */
+export function placeEdge(judge, draft, chosen, side, time) {
+  let found = chosenMark(judge, draft, chosen) ? { draft, id: chosen } : null;
+  if (!found) {
+    const away = (index) => Math.max(judge.cuts[index].start - time, time - judge.cuts[index].end, 0);
+    const [nearest] = unjudged(judge, draft).sort((a, b) => away(a) - away(b));
+    if (nearest !== undefined) found = takeCut(judge, draft, nearest);
+    else if (liveMarks(judge, draft).length === 0) found = addMark(judge, draft, time);
+  }
+  return found && { draft: setEdgeAtPlayhead(judge, found.draft, found.id, side, time), id: found.id };
+}
+
+/**
+ * Puts both edges of a swear at once. Null when `selection` is on no swear there is
+ * already: then it is another one.
+ */
+export function placeSpan(judge, draft, chosen, selection) {
+  const on = (span) => overlaps(span, selection.from, selection.to);
+  const mark = chosenMark(judge, draft, chosen);
+  let found = mark && (!isPlaced(mark) || on(mark)) ? { draft, id: chosen } : null;
+  if (!found) {
+    const index = unjudged(judge, draft).find((i) => on(judge.cuts[i]));
+    if (index !== undefined) found = takeCut(judge, draft, index);
+  }
+  const place = within(judge, { start: selection.from, end: selection.to });
+  if (!found || !place) return null;
+  const placed = change(found.draft, found.id, { ...place, startSet: true, endSet: true });
+  return { draft: settle(judge, placed), id: found.id };
+}
+
+/**
+ * Which swear to go on to after placing an edge of `id`: that one until both are, then
+ * another still to place. Null when what is left is a cut nobody has judged.
+ */
+export function nextToPlace(judge, draft, id) {
+  const live = liveMarks(judge, draft);
+  if (live.some((mark) => mark.id === id && !isPlaced(mark))) return id;
+  const waiting = live.find((mark) => !isPlaced(mark));
+  if (waiting) return waiting.id;
+  return unjudged(judge, draft).length > 0 ? null : id;
+}
+
 /** Accepts an edge where it is, or both when no side is given. */
 export function acceptEdge(draft, id, side = null) {
   return change(draft, id, {
@@ -715,9 +777,23 @@ export function shortcut({ key, ctrl = false, alt = false, target = null }) {
   if (key === ' ') return target === 'button' ? null : 'play';
   if (key === '[') return 'start';
   if (key === ']') return 'end';
+  if (key === ',') return 'slower';
+  if (key === '.') return 'faster';
   if (key === 'Delete') return 'remove';
   return null;
 }
+
+/** How fast a clip can be played, and what each is called. */
+export const SPEEDS = [
+  { rate: 0.25, label: '¼×', name: 'Quarter speed' },
+  { rate: 0.5, label: '½×', name: 'Half speed' },
+  { rate: 0.75, label: '¾×', name: 'Three quarter speed' },
+  { rate: 1, label: '1×', name: 'Full speed' },
+];
+
+/** The next speed up (`by` 1) or down (-1), or the same at the end. */
+export const stepSpeed = (rate, by) =>
+  SPEEDS[clamp(SPEEDS.findIndex((speed) => speed.rate === rate) + by, 0, SPEEDS.length - 1)].rate;
 
 /** How far a key moves the focused edge, seconds; 0 when it does not. */
 export function nudgeFor({ key, shift = false }) {

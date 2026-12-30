@@ -201,6 +201,20 @@ from before this version cannot keep flags: restart it if the row says so.
 Open `http://localhost:8000/review`, or follow the link on the upload page. The flags
 still to review come first; `/review#<id>` opens one directly.
 
+The green box under the waveform is the quick way to mark a swear. No verdict is needed
+first:
+
+- Play the clip, slowed to ¾, ½ or ¼ speed if that helps (`,` and `.` step it; the voice
+  gets deeper), and press **Swear starts here** and **Swear ends here** as you hear them
+  (`[` and `]`). It can keep playing.
+- Or drag across the swear on the waveform and press **This is the swear**.
+- **Hear just the swear** plays only what is marked, to check it. Drag a green edge to put it
+  right.
+- **Save and next** saves and opens the next clip.
+
+If a cut has several swears, the box goes on to the next one after each. Placing a cut's
+edges this way judges it *Right swear, cut too long or short*. The full set of controls:
+
 1. **Listen.** *Play* plays the stretch being judged (5 s before the flag to 2 s after;
    drag its grey edges to change it) as the original, as it is cut today, or as you have
    marked it. Click the waveform to move the playhead, drag across it to select, and use
@@ -229,7 +243,8 @@ until then; **Stop** or leaving it adds nothing.
 
 - They are the video's first swears that you do not have a clip of yet, so asking the same
   video again gives the next ones. Swears close together share a clip, and one cut over two
-  swears counts as two, so 10 can give 11.
+  swears counts as two. A cut is never split, so you can get more than you asked for: a last
+  cut over a burst of five made 2 into 6.
 - They are swears today's filter *found*. They say nothing about the ones it misses.
 - Review them like flags. The green edges start at the edges of the cut, which is wider than
   the swear, so expect to move both.

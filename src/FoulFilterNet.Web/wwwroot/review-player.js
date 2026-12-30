@@ -16,6 +16,8 @@ export function createPlayer({ createContext, onEnded }) {
   let buffer = null;
   let playing = null;
   let spans = [];
+  /** Seconds of clip to a second of listening. The voice drops with it: an edge stays on its sample. */
+  let rate = 1;
   /** Changes whenever a play still waiting for the browser's leave should be dropped. */
   let turn = 0;
 
@@ -25,19 +27,19 @@ export function createPlayer({ createContext, onEnded }) {
   function position() {
     if (!playing) return null;
     const late = context.outputLatency || context.baseLatency || 0;
-    const at = playing.from + (context.currentTime - playing.startedAt - late);
+    const at = playing.from + (context.currentTime - playing.startedAt - late) * rate;
     return Math.min(Math.max(at, playing.from), playing.to);
   }
 
   function schedule() {
     const { gain, startedAt, from, to } = playing;
     const now = Math.max(context.currentTime, startedAt);
-    const at = from + (now - startedAt);
+    const at = from + (now - startedAt) * rate;
     const { initial, points } = gainSchedule(spans, at, to);
     gain.gain.cancelScheduledValues(0);
     gain.gain.setValueAtTime(initial, now);
     for (const point of points) {
-      gain.gain.linearRampToValueAtTime(point.value, startedAt + (point.time - from));
+      gain.gain.linearRampToValueAtTime(point.value, startedAt + (point.time - from) / rate);
     }
   }
 
@@ -74,6 +76,7 @@ export function createPlayer({ createContext, onEnded }) {
       const source = context.createBufferSource();
       const gain = context.createGain();
       source.buffer = buffer;
+      source.playbackRate.value = rate;
       source.connect(gain);
       gain.connect(context.destination);
       playing = { source, gain, from, to, startedAt: context.currentTime + LEAD };
@@ -88,6 +91,17 @@ export function createPlayer({ createContext, onEnded }) {
     /** Changes what is muted without a break in what is playing. */
     setMuted(muted) {
       spans = muted;
+      if (playing) schedule();
+    },
+    /** Changes the speed, of what is playing too, from where it is. */
+    setRate(next) {
+      if (playing) {
+        const now = Math.max(context.currentTime, playing.startedAt);
+        playing.from += (now - playing.startedAt) * rate;
+        playing.startedAt = now;
+        playing.source.playbackRate.value = next;
+      }
+      rate = next;
       if (playing) schedule();
     },
     /** Stops, and says where it was; null when nothing was playing. */

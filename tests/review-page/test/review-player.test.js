@@ -16,6 +16,7 @@ class FakeContext {
   }
   createBufferSource() {
     const source = {
+      playbackRate: { value: 1 },
       connect() {}, disconnect() {}, stopped: false,
       start(...when) { this.started = when; },
       stop() { this.stopped = true; },
@@ -75,6 +76,36 @@ describe('the player', () => {
   it('does not report one that was stopped', () => {
     player.stop();
     assert.deepEqual([ended, player.playing, context.sources[0].stopped], [[], false, true]);
+  });
+  describe('at half speed', () => {
+    beforeEach(async () => {
+      player.stop();
+      player.setRate(0.5);
+      await player.play(20, 24, [{ start: 21, end: 22 }]);
+    });
+    it('slows the sound', () => assert.equal(context.sources[1].playbackRate.value, 0.5));
+    it('says where in the clip it is, not how long it has played', () => {
+      context.currentTime = 12.07;
+      assert.ok(Math.abs(player.position() - 21) < 1e-9, String(player.position()));
+    });
+    it('closes the gain when the mute is reached, which is later', () => {
+      const silent = context.gains[1].calls.filter(([, value]) => value === 0).map(([, , time]) => time);
+      assert.ok(Math.abs(silent[0] - 12.026) < 1e-9 && Math.abs(silent[1] - 14.014) < 1e-9, String(silent));
+    });
+  });
+  it('changes speed where it is, without starting again', () => {
+    context.currentTime = 11.02;
+    player.setRate(0.5);
+    context.currentTime = 13.07;
+    assert.equal(context.sources.length, 1);
+    assert.equal(context.sources[0].playbackRate.value, 0.5);
+    assert.ok(Math.abs(player.position() - 22) < 1e-9, String(player.position()));
+  });
+  it('moves the mutes still to come when the speed changes', () => {
+    context.currentTime = 10.52;
+    player.setRate(0.5);
+    const silent = context.gains[0].calls.filter(([, value]) => value === 0).map(([, , time]) => time);
+    assert.ok(Math.abs(silent[0] - 11.526) < 1e-9, String(silent));
   });
   it('drops a play overtaken while the browser was still being asked', async () => {
     context.state = 'suspended';

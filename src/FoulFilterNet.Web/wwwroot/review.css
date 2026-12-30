@@ -113,6 +113,10 @@
 .legend { gap: 4px 16px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
 
+.mark-bar { border: 1px solid var(--ok); margin: 4px 0; }
+.mark-bar .task { font-size: 15px; font-weight: 600; min-height: 1.4em; }
+.review button.mark-start, .review button.mark-end, .review button.mark-both { background: var(--ok); color: #08130c; }
+
 .cards { display: grid; gap: 10px; }
 .card { border-left: 4px solid var(--err); }
 .card.swear { border-left-color: var(--ok); }

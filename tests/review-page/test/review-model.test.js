@@ -539,3 +539,69 @@ describe('a video to add from', () => {
     assert.match(m.addedText({ heard: 0, wanted: 10, ids: [] }), /no swear in it you do not have already/);
   });
 });
+
+describe('placing a swear by ear', () => {
+  const two = judge({
+    region: [26, 32],
+    cuts: [
+      { start: 27, end: 28, phrase: 'damn', phrases: ['damn'] },
+      { start: 30, end: 31, phrase: 'hell', phrases: ['hell'] },
+    ],
+  });
+  const burst = judge({
+    region: [26, 31],
+    cuts: [{ start: 27, end: 30, phrase: 'damn, hell', phrases: ['damn', 'hell'] }],
+  });
+  const fresh = (of) => m.createDraft(flag({ kind: 'sample', judge: of }));
+
+  it('is of the nearest cut with no verdict yet', () => {
+    const { draft, id } = m.placeEdge(two, fresh(two), null, 'start', 30.2);
+    assert.equal(m.findMark(draft, id).phrase, 'hell');
+    assert.deepEqual(draft.verdicts, { 1: 'timing' });
+  });
+  it('is of the swear chosen, when there is one', () => {
+    const first = m.placeEdge(two, fresh(two), null, 'start', 27.2);
+    const { draft, id } = m.placeEdge(two, first.draft, first.id, 'end', 27.6);
+    assert.equal(id, first.id);
+    const { start, end, startSet, endSet } = m.findMark(draft, id);
+    assert.deepEqual([start, end, startSet, endSet], [27.2, 27.6, true, true]);
+  });
+  it('adds a swear where the filter cut nothing', () => {
+    const none = judge({ cuts: [] });
+    const { draft, id } = m.placeEdge(none, fresh(none), null, 'start', 25);
+    assert.deepEqual([m.findMark(draft, id).start, m.findMark(draft, id).startSet], [25, true]);
+  });
+  it('is nothing when every swear is placed and none is chosen', () => {
+    const placed = m.placeSpan(burst, fresh(burst), null, { from: 27.1, to: 27.5 });
+    const all = m.placeSpan(burst, placed.draft, m.nextToPlace(burst, placed.draft, placed.id), { from: 28, to: 28.4 });
+    assert.equal(m.placeEdge(burst, all.draft, null, 'start', 27.2), null);
+  });
+  it('goes on to the next swear of the same cut', () => {
+    const { draft, id } = m.placeSpan(burst, fresh(burst), null, { from: 27.1, to: 27.5 });
+    assert.equal(m.findMark(draft, id).phrase, 'damn');
+    assert.equal(m.findMark(draft, m.nextToPlace(burst, draft, id)).phrase, 'hell');
+  });
+  it('goes on to a cut not judged yet by choosing none', () => {
+    const { draft, id } = m.placeSpan(two, fresh(two), null, { from: 27.1, to: 27.5 });
+    assert.equal(m.nextToPlace(two, draft, id), null);
+  });
+  it('stays with the last one', () => {
+    const one = judge({ region: [26, 29], cuts: [two.cuts[0]] });
+    const { draft, id } = m.placeSpan(one, fresh(one), null, { from: 27.1, to: 27.5 });
+    assert.equal(m.nextToPlace(one, draft, id), id);
+  });
+  it('is another swear when dragged clear of the one that is done', () => {
+    const one = judge({ region: [26, 29], cuts: [two.cuts[0]] });
+    const { draft, id } = m.placeSpan(one, fresh(one), null, { from: 27.1, to: 27.5 });
+    assert.equal(m.placeSpan(one, draft, id, { from: 28, to: 28.4 }), null);
+  });
+  it('is not a cut the drag does not touch', () =>
+    assert.equal(m.placeSpan(two, fresh(two), null, { from: 28.5, to: 28.9 }), null));
+});
+
+describe('the speeds', () => {
+  it('are stepped through and stop at the ends', () => {
+    assert.deepEqual([m.stepSpeed(1, -1), m.stepSpeed(0.25, -1), m.stepSpeed(0.5, 1), m.stepSpeed(1, 1)], [0.75, 0.25, 0.75, 1]);
+  });
+  it('have keys', () => assert.deepEqual([m.shortcut({ key: ',' }), m.shortcut({ key: '.' })], ['slower', 'faster']));
+});

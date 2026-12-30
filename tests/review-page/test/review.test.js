@@ -76,6 +76,8 @@ class Bench {
         this.at = from;
       },
       setMuted(muted) { this.muted = muted; },
+      rate: 1,
+      setRate(rate) { this.rate = rate; },
       stop() {
         if (!this.playing) return null;
         this.playing = false;
@@ -445,6 +447,119 @@ const review = stored({
 });
 const rows = (bench) =>
   bench.all((n) => n.tagName === 'TR').slice(1).map((row) => row.childNodes.map((cell) => cell.textContent));
+
+describe('marking by ear', () => {
+  let bench;
+  const other = sample({ id: B, position: 70 });
+  beforeEach(async () => (bench = await new Bench(sample(), other).start(`#${A}`)));
+  const at = async (time) => {
+    if (!bench.player.playing) await bench.click('Play');
+    bench.player.at = time;
+  };
+  const drag = async (from, to) => {
+    const wave = bench.one((n) => n.className === 'wave', 'the wave');
+    // The view fits the region, 26.4 to 29.4, with room at its sides; read it off an edge.
+    const x = (time) => {
+      const px = (label) => Number.parseFloat(bench.edge(label).style.left);
+      const [a, b] = [px('Start of the stretch being judged'), px('End of the stretch being judged')];
+      return a + ((time - 26.4) / 3) * (b - a);
+    };
+    wave.dispatchEvent(event('pointerdown', { clientX: x(from), button: 0, pointerId: 1 }));
+    wave.dispatchEvent(event('pointermove', { clientX: x(to) }));
+    wave.dispatchEvent(event('pointerup', { clientX: x(to) }));
+    await settle();
+  };
+  const value = (label) => Number(bench.edge(label).getAttribute('aria-valuenow'));
+
+  it('needs no verdict first', async () => {
+    await at(27.6);
+    await bench.click('Swear starts here');
+    assert.equal(value('Start of “damn”'), 27.6);
+    assert.equal(bench.button('Right swear, cut too long or short').getAttribute('aria-pressed'), 'true');
+  });
+  it('goes on playing', async () => {
+    await at(27.6);
+    await bench.click('Swear starts here');
+    assert.equal(bench.player.playing, true);
+  });
+  it('says what is still to be placed', async () => {
+    await at(27.6);
+    await bench.click('Swear starts here');
+    assert.match(bench.text, /Now press “Swear ends here” where “damn” stops/);
+  });
+  it('is done with the two edges', async () => {
+    await at(27.6);
+    await bench.click('Swear starts here');
+    await at(28.1);
+    await bench.click('Swear ends here');
+    assert.match(bench.text, /“damn” is marked: 27\.600 to 28\.100, 0\.50 s/);
+    assert.equal(bench.button('Save and next').disabled, false);
+  });
+  it('is one step to undo', async () => {
+    await at(27.6);
+    await bench.click('Swear starts here');
+    const undo = event('keydown', { key: 'z', ctrlKey: true });
+    Object.defineProperty(undo, 'target', { value: {} });
+    bench.document.dispatchEvent(undo);
+    await settle();
+    assert.equal(bench.unsaved, false);
+  });
+  it('takes both edges from a drag', async () => {
+    await drag(27.6, 28.1);
+    await bench.click('This is the swear');
+    assert.ok(Math.abs(value('Start of “damn”') - 27.6) < 0.005);
+    assert.ok(Math.abs(value('End of “damn”') - 28.1) < 0.005);
+    assert.equal(bench.button('Save and next').disabled, false);
+  });
+  it('offers a drag as the swear only when there is one', () =>
+    assert.equal(bench.all((n) => n.textContent === 'This is the swear').length, 0));
+  it('plays just what is marked', async () => {
+    await at(27.6);
+    await bench.click('Swear starts here');
+    await at(28.1);
+    await bench.click('Swear ends here');
+    await bench.click('Hear just the swear');
+    assert.deepEqual(bench.player.plays.at(-1), [27.6, 28.1]);
+  });
+  it('saves and goes to the next', async () => {
+    await drag(27.6, 28.1);
+    await bench.click('This is the swear');
+    await bench.click('Save and next');
+    assert.equal(bench.sent[0][0], 'review');
+    assert.equal(bench.window.location.hash, `#${B}`);
+  });
+  it('stays when saving fails', async () => {
+    await drag(27.6, 28.1);
+    await bench.click('This is the swear');
+    bench.fail = new ApiError('The disk is full.');
+    await bench.click('Save and next');
+    assert.equal(bench.window.location.hash, `#${A}`);
+    assert.match(bench.text, /Nothing is lost/);
+  });
+  it('cannot be saved before it is marked', () =>
+    assert.equal(bench.button('Save and next').disabled, true));
+
+  describe('the speed', () => {
+    it('is full to begin with', () =>
+      assert.equal(bench.button('Full speed').getAttribute('aria-pressed'), 'true'));
+    it('is set', async () => {
+      await bench.click('Half speed');
+      assert.equal(bench.player.rate, 0.5);
+      assert.equal(bench.button('Half speed').getAttribute('aria-pressed'), 'true');
+    });
+    it('is stepped with the keys', async () => {
+      await bench.key(',');
+      assert.equal(bench.player.rate, 0.75);
+      await bench.key('.');
+      assert.equal(bench.player.rate, 1);
+    });
+    it('stays for the next clip', async () => {
+      await bench.click('Half speed');
+      await bench.go(B);
+      assert.equal(bench.button('Half speed').getAttribute('aria-pressed'), 'true');
+    });
+  });
+});
 
 describe('a sample', () => {
   let bench;
