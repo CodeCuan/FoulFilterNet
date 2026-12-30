@@ -45,6 +45,7 @@ class Bench {
         if (!this.flags.has(id)) throw new ApiError('no', 404);
         return structuredClone(this.flags.get(id));
       },
+      categorize: async (id, category) => (await write('category', id, category), put(id, { category: category || null })),
       note: async (id, note) => (await write('note', id, note), put(id, { note })),
       review: async (id, body) => (
         await write('review', id, body), put(id, { review: stored(body, (phrase) => phrase !== 'heck') })
@@ -1034,4 +1035,39 @@ describe('the server', () => {
     ));
   it('is said to be gone when it does not answer', () =>
     assert.rejects(createApi(async () => { throw new TypeError(); }).list(), /did not answer/));
+});
+
+describe('the kind of clip', () => {
+  const pressed = (bench, name) => bench.button(name).getAttribute('aria-pressed');
+  it('is saved as soon as it is chosen', async () => {
+    const bench = await new Bench(flag()).start(`#${A}`);
+    assert.equal(pressed(bench, 'Ordinary'), 'true');
+    await bench.click('Noisy');
+    assert.deepEqual(bench.sent, [['category', A, 'noisy']]);
+    assert.equal(pressed(bench, 'Noisy'), 'true');
+    assert.match(bench.text, /scored by itself/);
+  });
+  it('is in the list', async () => {
+    const bench = await new Bench(flag({ category: 'misheard' })).start();
+    assert.match(bench.text, /Misheard, not a swear/);
+  });
+  it('can be taken back', async () => {
+    const bench = await new Bench(flag({ category: 'noisy' })).start(`#${A}`);
+    await bench.click('Ordinary');
+    assert.deepEqual(bench.sent, [['category', A, '']]);
+  });
+  it('leaves an unsaved note as it was', async () => {
+    const bench = await new Bench(flag()).start(`#${A}`);
+    const note = bench.one((n) => n.tagName === 'TEXTAREA', 'the note');
+    await bench.type(note, 'Half typed');
+    await bench.click('Noisy');
+    assert.equal(note.value, 'Half typed');
+  });
+  it('stays as it was when it cannot be saved', async () => {
+    const bench = await new Bench(flag()).start(`#${A}`);
+    bench.fail = new ApiError('No room.');
+    await bench.click('Noisy');
+    assert.equal(pressed(bench, 'Ordinary'), 'true');
+    assert.match(bench.text, /No room/);
+  });
 });

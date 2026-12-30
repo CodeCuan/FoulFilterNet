@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FoulFilterNet.Domain;
 
 namespace FoulFilterNet.Evaluation;
@@ -50,8 +51,21 @@ public sealed record EvaluationRunInfo
     }
 }
 
-/// <summary>One level of scoring: the summary and every fixture behind it.</summary>
-public sealed record LevelReport(ScoreCard Summary, IReadOnlyList<FixtureScore> Fixtures);
+/// <summary>One level of scoring: the summary, and every fixture whether it counts in it or not.</summary>
+/// <param name="Summary">Over the fixtures that are not <see cref="FixtureScore.SetAside"/>.</param>
+public sealed record LevelReport(ScoreCard Summary, IReadOnlyList<FixtureScore> Fixtures)
+{
+    /// <summary>The same by category; null, and absent from the JSON, when no fixture has one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CategoryScore>? Categories { get; init; }
+}
+
+/// <summary>The fixtures of one category, scored by themselves.</summary>
+public sealed record CategoryScore(string Name, bool SetAside, int Fixtures, ScoreCard Summary)
+{
+    /// <summary>What a fixture without a category is called.</summary>
+    public const string Ordinary = "ordinary";
+}
 
 /// <summary>How long one fixture took, and whether its transcript was resumed rather than heard.</summary>
 public sealed record FixtureTiming(
@@ -111,7 +125,25 @@ public sealed record EvaluationReport(
     )
     {
         var fixtures = runs.Select(r => BoundaryScorer.Score(r.Fixture, hits(r), rules)).ToList();
-        return new LevelReport(ScoreCard.From(fixtures, rules), fixtures);
+        return new LevelReport(
+            ScoreCard.From([.. fixtures.Where(fixture => !fixture.SetAside)], rules),
+            fixtures
+        )
+        {
+            Categories = fixtures.Exists(fixture => fixture.Category is not null)
+                ?
+                [
+                    .. fixtures
+                        .GroupBy(f => (Name: f.Category ?? CategoryScore.Ordinary, f.SetAside))
+                        .Select(group => new CategoryScore(
+                            group.Key.Name,
+                            group.Key.SetAside,
+                            group.Count(),
+                            ScoreCard.From([.. group], rules)
+                        )),
+                ]
+                : null,
+        };
     }
 }
 
@@ -243,6 +275,40 @@ public static class ReportFormatter
                 $"worst late start {Signed(card.WorstLateStart)}   worst early end {Signed(card.WorstEarlyEnd)}   covered {card.Covered}/{card.Spans}   worst margin start {Signed(card.WorstStartMargin)} end {Signed(card.WorstEndMargin)}   censored {card.CensoredSeconds:0.000} s"
             )
         );
+        Categories(text, level);
+    }
+
+    private static void Categories(StringBuilder text, LevelReport level)
+    {
+        if (level.Categories is not { } categories)
+        {
+            return;
+        }
+
+        text.AppendLine().AppendLine("By category");
+        foreach (var (name, setAside, count, card) in categories)
+        {
+            text.AppendLine(
+                string.Create(
+                    Invariant,
+                    $"  {name}{(setAside ? " (special case, not in the score above)" : string.Empty)}: {count} clip(s), detection {card.Detected}/{card.Spans}, covered {card.Covered}/{card.Spans}, false positives {card.FalsePositives}, censored {card.CensoredSeconds:0.000} s"
+                )
+            );
+            foreach (
+                var fixture in level.Fixtures.Where(f =>
+                    (f.Category ?? CategoryScore.Ordinary) == name
+                    && f.SetAside == setAside
+                    && !string.IsNullOrWhiteSpace(f.Note)
+                )
+            )
+            {
+                var words = fixture.Note!.Split(
+                    (char[]?)null,
+                    StringSplitOptions.RemoveEmptyEntries
+                );
+                text.AppendLine($"    {fixture.File}: {string.Join(' ', words)}");
+            }
+        }
     }
 
     private static string Row(

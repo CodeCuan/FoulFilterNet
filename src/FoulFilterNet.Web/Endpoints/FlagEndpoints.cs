@@ -313,13 +313,8 @@ public static class FlagEndpoints
         CancellationToken cancellationToken
     )
     {
-        var note = FlagRequests.Note(
-            (await ReadAsync<FlagNoteRequest>(http, cancellationToken)).Note
-        );
-        return View(
-            store.Update(id, flag => flag with { Note = note }) ?? throw NoFlag(),
-            variants
-        );
+        var change = FlagRequests.Change(await ReadAsync<FlagNoteRequest>(http, cancellationToken));
+        return View(store.Update(id, change) ?? throw NoFlag(), variants);
     }
 
     private static async Task<IResult> ReviewAsync(

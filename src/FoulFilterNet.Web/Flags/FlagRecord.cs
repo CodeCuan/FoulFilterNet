@@ -54,6 +54,31 @@ public static class FlagVerdicts
     public static bool IsKnown(string? verdict) => verdict is Good or Timing or NotASwear;
 }
 
+/// <summary>What kind of clip it is, by the user's word, so that like is scored with like.</summary>
+public static class FlagCategories
+{
+    /// <summary>Music, effects or several voices over it.</summary>
+    public const string Noisy = "noisy";
+
+    /// <summary>A swear that is hard to make out even by ear.</summary>
+    public const string HardToHear = "hard_to_hear";
+
+    /// <summary>No swear at all: another word was heard as one.</summary>
+    public const string Misheard = "misheard";
+
+    /// <summary>Several swears close enough for one cut to run over the gap between them.</summary>
+    public const string CloseTogether = "close_together";
+
+    public static bool IsKnown(string? category) =>
+        category is Noisy or HardToHear or Misheard or CloseTogether;
+
+    /// <summary>
+    /// Whether it is a special case, scored by itself: a change is not to be judged by
+    /// audio nobody could cut well. The page's <c>SET_ASIDE</c> says the same.
+    /// </summary>
+    public static bool IsSetAside(string? category) => category is Noisy or HardToHear;
+}
+
 /// <summary>
 /// One flag, as <c>flags/&lt;id&gt;.json</c> holds it (docs/09-flag-review-plan.md).
 /// Immutable: <see cref="FlagStore"/> swaps in a new one for every change. Times are
@@ -88,6 +113,10 @@ public sealed record FlagRecord
     public FlagSample? Sample { get; init; }
 
     public string Note { get; init; } = string.Empty;
+
+    /// <summary>One of <see cref="FlagCategories"/>; null, and not in the file, for an ordinary clip.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Category { get; init; }
 
     public required FlagVideo Video { get; init; }
 

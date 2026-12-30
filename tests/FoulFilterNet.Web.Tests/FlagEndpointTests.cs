@@ -278,6 +278,7 @@ public sealed class WhenAFlagIsCaptured : FlagScenario
                 "kind",
                 "position",
                 "note",
+                "category",
                 "provider",
                 "video_id",
                 "title",
@@ -615,6 +616,8 @@ public sealed class WhenAFlagRequestIsWrong : FlagScenario
     [InlineData("{}")]
     [InlineData("{\"note\":null}")]
     [InlineData("{\"note\":5}")]
+    [InlineData("{\"category\":null}")]
+    [InlineData("{\"category\":\"loud\"}")]
     public void ANoteThatIsNotTextIsRefused(string body) =>
         ShouldRefuse(
             FlagApi.Send(Client, HttpMethod.Patch, "/flags/20261225-000000-00000001", body)
@@ -750,6 +753,66 @@ public sealed class WhenAFlagIsReviewed : FlagReviewScenario
     {
         FlagApi.Send(Client, HttpMethod.Delete, $"/flags/{Id}");
         Fixtures().GetArrayLength().ShouldBe(0);
+    }
+}
+
+/// <summary>The user says what kind of clip it is, for the evaluator to score it with its like.</summary>
+public sealed class WhenAReviewedClipIsCategorized : FlagReviewScenario
+{
+    public WhenAReviewedClipIsCategorized()
+    {
+        Put(FlagApi.Review([FlagApi.Swear(32.2, 32.5, "Damn!")], BothCuts, to: 41));
+        Patch(new { note = "music over it" });
+        Patch(new { category = "noisy" });
+    }
+
+    private void Patch(object body) =>
+        FlagApi
+            .Send(Client, HttpMethod.Patch, $"/flags/{Id}", body)
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+
+    [Fact]
+    public void ItIsKept() =>
+        FlagApi.Get(Client, Id).GetProperty("category").GetString().ShouldBe("noisy");
+
+    [Fact]
+    public void ItLeavesTheNoteAlone() =>
+        FlagApi.Get(Client, Id).GetProperty("note").GetString().ShouldBe("music over it");
+
+    [Fact]
+    public void ANoteLeavesItAlone()
+    {
+        Patch(new { note = "still" });
+        FlagApi.Get(Client, Id).GetProperty("category").GetString().ShouldBe("noisy");
+    }
+
+    [Fact]
+    public void TheListSaysIt() =>
+        FlagApi
+            .Get(Client, "")
+            .GetProperty("flags")[0]
+            .GetProperty("category")
+            .GetString()
+            .ShouldBe("noisy");
+
+    [Fact]
+    public void TheManifestSaysItAndTheNote() =>
+        JsonSerializer
+            .Serialize(Fixtures()[0])
+            .ShouldEndWith(""","category":"noisy","setAside":true,"note":"music over it"}""");
+
+    [Fact]
+    public void AKindThatIsNoSpecialCaseIsNotSetAside()
+    {
+        Patch(new { category = "misheard" });
+        Fixtures()[0].TryGetProperty("setAside", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void AnEmptyOneClearsIt()
+    {
+        Patch(new { category = "" });
+        Fixtures()[0].TryGetProperty("category", out _).ShouldBeFalse();
     }
 }
 

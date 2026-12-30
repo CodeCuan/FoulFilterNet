@@ -20,6 +20,15 @@ public sealed record FixtureTruth(
 {
     /// <summary>The only stretch the ground truth speaks for; null for the whole file.</summary>
     public ScoredRegion? Scored { get; init; }
+
+    /// <summary>What kind of clip it is, in the manifest's words; null for an ordinary one.</summary>
+    public string? Category { get; init; }
+
+    /// <summary>A special case: scored in its category, and left out of the main score.</summary>
+    public bool SetAside { get; init; }
+
+    /// <summary>What whoever marked it had to say about it.</summary>
+    public string? Note { get; init; }
 }
 
 /// <summary>
@@ -141,6 +150,18 @@ public sealed record FixtureScore(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<Hit>? Ignored { get; init; }
+
+    /// <inheritdoc cref="FixtureTruth.Category"/>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Category { get; init; }
+
+    /// <inheritdoc cref="FixtureTruth.SetAside"/>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SetAside { get; init; }
+
+    /// <inheritdoc cref="FixtureTruth.Note"/>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Note { get; init; }
 }
 
 /// <summary>
@@ -267,6 +288,9 @@ public static class BoundaryScorer
         {
             Scored = fixture.Scored,
             Ignored = fixture.Scored is null ? null : ignored,
+            Category = fixture.Category,
+            SetAside = fixture.SetAside,
+            Note = fixture.Note,
         };
     }
 

@@ -56,6 +56,7 @@ export function createApi(fetch) {
     list: async () => (await json('GET', '/flags')).flags,
     get: (id) => json('GET', at(id)),
     note: (id, note) => json('PATCH', at(id), { note }),
+    categorize: (id, category) => json('PATCH', at(id), { category }),
     review: (id, body) => json('PUT', `${at(id)}/review`, body),
     capture: (id) => json('POST', `${at(id)}/capture`),
     remove: (id) => call('DELETE', at(id)),
@@ -265,6 +266,11 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     ui.saveNote = button('Save note', saveNote);
     ui.noteState = el('span', { class: 'muted small' });
 
+    ui.categories = model.CATEGORIES.map(({ key, label }) => ({
+      key, node: button(label, () => categorize(key)),
+    }));
+    ui.categoryText = el('div', { class: 'muted small' });
+
     ui.stopsHeading = el('strong', {}, 'Before you can save');
     ui.stops = el('ul', { class: 'stops' });
     ui.claim = el('div', { id: 'claim', class: 'small' });
@@ -354,6 +360,9 @@ export function createReviewPage({ document, window, root, api, player, ask, new
       el(
         'section',
         { class: 'panel' },
+        el('strong', {}, 'Kind of clip'),
+        el('div', { class: 'row', role: 'group', 'aria-label': 'Kind of clip' }, ...ui.categories.map(({ node }) => node)),
+        ui.categoryText,
         el('label', { htmlFor: 'note' }, el('strong', {}, 'Note')),
         ui.note,
         el('div', { class: 'row' }, ui.saveNote, ui.noteState),
@@ -1072,6 +1081,20 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     refreshList();
   }
 
+  /** Saved at once: there is nothing to go over first. */
+  async function categorize(category) {
+    const { id } = flag;
+    if ((flag.category ?? '') === category) return;
+    const saved = await attempt(async () => {
+      const got = await api.categorize(id, category);
+      if (flag?.id === id) flag = { ...flag, category: got.category };
+      totals = { ...totals, key: null };
+      renderDetails();
+    });
+    if (saved) say('Kind of clip saved.');
+    refreshList();
+  }
+
   async function send(body) {
     const { id } = flag;
     const entry = current();
@@ -1222,6 +1245,7 @@ export function createReviewPage({ document, window, root, api, player, ask, new
           el('b', {}, `${model.kindName(f.kind)} at ${clock(f.position)}`),
           el('span', { title: nameOf(f) }, nameOf(f)),
           el('span', { class: state.key }, state.text),
+          f.category ? el('span', { class: 'muted' }, model.categoryName(f.category)) : null,
           unsaved(f.id) ? el('span', { class: 'unsaved' }, 'unsaved changes') : null,
         );
         if (f.id === openId) link.setAttribute('aria-current', 'page');
@@ -1600,8 +1624,8 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     ui.totals.hidden = !!openId || (records.length === 0 && !waiting && !error);
     if (ui.totals.hidden) return;
     const other = pick(ui.totalsComparison, model.otherVariants(records));
-    const { samples, flags: flagged } = model.totals(records, other);
-    const comparable = samples.clips + flagged.clips > 0;
+    const { samples, flags: flagged, special } = model.totals(records, other);
+    const comparable = samples.clips + flagged.clips + special.clips > 0;
     let problem = '';
     if (error) problem = `The reviewed clips could not be read. ${error}`;
     else if (waiting) problem = 'Reading the reviewed clips…';
@@ -1632,6 +1656,7 @@ export function createReviewPage({ document, window, root, api, player, ask, new
         ...warnUnlike(runOf(model.BASELINE), runOf(other)),
         ...part('Swears added from videos', samples, 'Swears today’s filter found. This says nothing about ones it missed.'),
         ...part('Flags', flagged, 'You flag what went wrong, so these are mostly failures.'),
+        ...part('Special cases', special, 'Clips you called noisy or hard to hear. They are in neither table above.'),
       ]
       : []));
   }
@@ -1872,6 +1897,11 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     const changed = note !== savedNote;
     ui.saveNote.disabled = busy || !changed;
     setText(ui.noteState, changed ? 'Not saved yet' : note ? 'Saved' : '');
+    for (const { key, node } of ui.categories) {
+      node.disabled = busy;
+      node.setAttribute('aria-pressed', String((flag.category ?? '') === key));
+    }
+    setText(ui.categoryText, model.categoryText(flag));
   }
 
   function renderDetails() {

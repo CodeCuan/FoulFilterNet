@@ -819,6 +819,13 @@ the comparison is on the page, against your marks:
 A clip shows this only once its review is saved, so that it cannot sway your marks. The
 totals keep added swears and flags apart, and count only clips in both reports.
 
+**Kind of clip.** Above its note, a clip can be called *Noisy*, *Hard to hear*,
+*Misheard, not a swear* or *Swears close together*. The first two are special cases:
+the page and the evaluator score them by themselves, out of the main score. The other
+two count in the main score and are also broken out. Run the evaluator on
+`flags\manifest.json`, the reviewed clips with your marks, and it ends with a line per
+kind and your notes under each.
+
 ## Configuration
 
 [`src/FoulFilterNet.Web/appsettings.json`](src/FoulFilterNet.Web/appsettings.json)

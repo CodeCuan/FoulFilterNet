@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FoulFilterNet.Web.Flags;
 
@@ -45,7 +46,10 @@ public static class FlagManifest
                             .Swears.Where(swear => swear.OnList && swear.ListPhrase is not null)
                             .OrderBy(swear => swear.Start)
                             .Select(swear => new Truth(swear.ListPhrase!, swear.Start, swear.End)),
-                    ]
+                    ],
+                    flag.Category,
+                    FlagCategories.IsSetAside(flag.Category) ? true : null,
+                    flag.Note.Length > 0 ? flag.Note : null
                 )
             );
         }
@@ -110,7 +114,10 @@ public static class FlagManifest
         string Kind,
         double Duration,
         FlagSpan Scored,
-        IReadOnlyList<Truth> Hits
+        IReadOnlyList<Truth> Hits,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Category,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SetAside,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Note
     );
 
     private sealed record Truth(string Phrase, double Start, double End);

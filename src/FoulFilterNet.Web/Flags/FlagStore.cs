@@ -225,7 +225,12 @@ public sealed partial class FlagStore
             if (!ReferenceEquals(changed, flag))
             {
                 Save(changed);
-                if (!ReferenceEquals(changed.Review, flag.Review))
+                // Everything else the manifest says of a flag comes with its clip.
+                if (
+                    !ReferenceEquals(changed.Review, flag.Review)
+                    || changed.Category != flag.Category
+                    || changed.Note != flag.Note
+                )
                 {
                     WriteManifest();
                 }

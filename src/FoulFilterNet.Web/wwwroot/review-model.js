@@ -562,6 +562,29 @@ export function nextToReview(flags, id) {
 const KINDS = { missed: 'Missed a swear', bad_cut: 'Bad cut', sample: 'Swear' };
 export const kindName = (kind) => KINDS[kind] ?? 'Clip';
 
+/** What kind of clip it can be said to be, as the server knows them; '' is an ordinary one. */
+export const CATEGORIES = [
+  { key: '', label: 'Ordinary' },
+  { key: 'noisy', label: 'Noisy' },
+  { key: 'hard_to_hear', label: 'Hard to hear' },
+  { key: 'misheard', label: 'Misheard, not a swear' },
+  { key: 'close_together', label: 'Swears close together' },
+];
+
+/** The server's `FlagCategories.IsSetAside`. */
+const SET_ASIDE = ['noisy', 'hard_to_hear'];
+export const isSpecial = (flag) => SET_ASIDE.includes(flag.category);
+
+/** What the category of a clip does to the scores, for under the choice. */
+export const categoryText = (flag) =>
+  isSpecial(flag) ? 'A special case: scored by itself, not with the other clips.'
+  : flag.category ? 'Scored with the other clips, and by itself as well.'
+  : 'Scored with the other clips.';
+
+/** A category's name for the list, or '' for an ordinary clip. */
+export const categoryName = (category) =>
+  category ? (CATEGORIES.find(({ key }) => key === category)?.label ?? category) : '';
+
 const FLAG_ID = /^\d{8}-\d{6}-[0-9a-f]{8}$/;
 export const flagIdFromHash = (hash) => {
   const id = hash.replace(/^#/, '');
@@ -938,10 +961,14 @@ function total(flags, name) {
   return { clips: both.length, reviewed: reviewed.length, baseline: sum(BASELINE), other: sum(name) };
 }
 
-/** Samples and flags apart: flags are mostly failures, for that is why they were made. */
+/**
+ * Samples and flags apart: flags are mostly failures, for that is why they were made. The
+ * special cases apart from both, so that audio nobody could cut well decides nothing.
+ */
 export const totals = (flags, name) => ({
-  samples: total(flags.filter((flag) => flag.kind === 'sample'), name),
-  flags: total(flags.filter((flag) => flag.kind !== 'sample'), name),
+  samples: total(flags.filter((flag) => !isSpecial(flag) && flag.kind === 'sample'), name),
+  flags: total(flags.filter((flag) => !isSpecial(flag) && flag.kind !== 'sample'), name),
+  special: total(flags.filter(isSpecial), name),
 });
 
 /** A score as the cells of a row. */

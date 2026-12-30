@@ -51,6 +51,7 @@ export const summary = (f) => ({
   kind: f.kind,
   position: f.position,
   note: f.note,
+  category: f.category ?? null,
   provider: f.video.provider,
   video_id: f.video.video_id,
   title: f.video.title,

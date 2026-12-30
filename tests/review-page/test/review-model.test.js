@@ -462,6 +462,11 @@ describe('the totals', () => {
     const { samples, flags } = m.totals([both, clip('missed', marked(), base, other), clip('bad_cut', marked(), base, other)], 'profiles');
     assert.deepEqual([samples.clips, flags.clips], [1, 2]);
   });
+  it('keep the special cases apart from both', () => {
+    const of = (category) => ({ ...both, category });
+    const { samples, special } = m.totals([both, of('noisy'), of('hard_to_hear'), of('misheard')], 'profiles');
+    assert.deepEqual([samples.clips, special.clips], [2, 2]);
+  });
   it('count a report that cuts nothing in a clip, unlike one without it', () => {
     const { samples } = m.totals([clip('sample', marked(), base, { name: 'profiles', cuts: [] })], 'profiles');
     assert.deepEqual([samples.clips, samples.other.leak], [1, 1]);

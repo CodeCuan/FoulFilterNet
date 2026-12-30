@@ -29,7 +29,8 @@ public sealed record FlagSamplesRequest(
 public sealed record CutRequest(double? Start, double? End, string? Phrase, string? Verdict);
 
 /// <summary>The body of <c>PATCH /flags/{id}</c>.</summary>
-public sealed record FlagNoteRequest(string? Note);
+/// <remarks>What is left out stays as it is; one of the two has to be there.</remarks>
+public sealed record FlagNoteRequest(string? Note, string? Category);
 
 /// <summary>The body of <c>PUT /flags/{id}/review</c>, in seconds from the clip's start.</summary>
 public sealed record FlagReviewRequest(
@@ -158,6 +159,32 @@ public static class FlagRequests
         };
 
         static string? Label(string? text) => FlagText.Optional(text, FlagText.MaxLabelLength);
+    }
+
+    /// <summary>What <paramref name="request"/> makes of a flag.</summary>
+    public static Func<FlagRecord, FlagRecord> Change(FlagNoteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var note = request is { Note: null, Category: not null } ? null : Note(request.Note);
+        if (request.Category is { Length: > 0 } named && !FlagCategories.IsKnown(named))
+        {
+            throw new FlagRefusedException(
+                "category must be noisy, hard_to_hear, misheard or close_together; \"\" clears it."
+            );
+        }
+
+        return flag =>
+            flag with
+            {
+                Note = note ?? flag.Note,
+                Category = request.Category switch
+                {
+                    null => flag.Category,
+                    "" => null,
+                    var category => category,
+                },
+            };
     }
 
     /// <summary>A note is refused rather than cut short: someone wrote all of it.</summary>

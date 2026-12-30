@@ -81,12 +81,22 @@ public static class GroundTruthManifest
                 )
                 {
                     Scored = Scored(fixture, file, spans),
+                    Category = Text(fixture, "category"),
+                    SetAside =
+                        fixture.TryGetProperty("setAside", out var aside)
+                        && aside.ValueKind is JsonValueKind.True,
+                    Note = Text(fixture, "note"),
                 }
             );
         }
 
         return fixtures;
     }
+
+    private static string? Text(JsonElement fixture, string name) =>
+        fixture.TryGetProperty(name, out var text) && text.ValueKind is JsonValueKind.String
+            ? text.GetString()
+            : null;
 
     /// <summary>
     /// The fixture's optional <c>"scored": [from, to]</c>. Anything there but a
