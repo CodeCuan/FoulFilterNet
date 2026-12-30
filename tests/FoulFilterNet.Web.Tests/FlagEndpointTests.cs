@@ -72,6 +72,7 @@ public sealed class WhenAFlagIsPosted : FlagScenario
                 "player",
                 "review",
                 "judge",
+                "variants",
             ]);
 
     [Fact]
@@ -526,6 +527,7 @@ public sealed class WhenAFlagRequestIsWrong : FlagScenario
     [InlineData("position", -1.0)]
     [InlineData("position", 1e12)]
     [InlineData("kind", "loud")]
+    [InlineData("kind", "sample")]
     [InlineData("kind", null)]
     [InlineData("revision", -1)]
     public void AFieldThatIsWrongIsRefused(string field, object? value)

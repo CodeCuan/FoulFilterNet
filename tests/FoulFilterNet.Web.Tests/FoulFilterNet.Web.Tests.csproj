@@ -6,6 +6,29 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The evaluator's own reader and writer, so that clips.json is parsed by what will
+         parse it and a variant is a report it really writes (R01). Its files rather than
+         a reference: that would bring a second program, and its appsettings.json. -->
+    <Compile
+      Include="../../src/FoulFilterNet.Evaluation/GroundTruthManifest.cs"
+      Link="Evaluation/GroundTruthManifest.cs"
+    />
+    <Compile
+      Include="../../src/FoulFilterNet.Evaluation/EvaluationReport.cs"
+      Link="Evaluation/EvaluationReport.cs"
+    />
+    <Compile
+      Include="../../src/FoulFilterNet.Evaluation/FixtureEvaluator.cs"
+      Link="Evaluation/FixtureEvaluator.cs"
+    />
+    <Compile
+      Include="../../src/FoulFilterNet.Evaluation/ScoreCard.cs"
+      Link="Evaluation/ScoreCard.cs"
+    />
+    <Compile Include="../../src/FoulFilterNet.Evaluation/Scoring.cs" Link="Evaluation/Scoring.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/FoulFilterNet.Web/FoulFilterNet.Web.csproj" />
   </ItemGroup>
 </Project>

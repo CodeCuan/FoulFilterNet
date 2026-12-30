@@ -1,7 +1,7 @@
 // The review page's decisions, with no DOM, no audio and no network, so that Node
 // can test them. review.js draws what this says and passes on what the user does;
 // the design is docs/09-flag-review-plan.md, the server's contract is under F01 in
-// docs/STATUS.md.
+// docs/STATUS.md, and samples and variants are in docs/10-real-clips-plan.md.
 //
 // Every time here is in seconds from the clip's start, held to the millisecond.
 //
@@ -14,6 +14,7 @@
 //             `cut` is the index of the cut it was prefilled for, null for a missed
 //             swear; `startSet` and `endSet` say the user moved or accepted that edge
 //   stash     marks put aside when their cut was called "not a swear", by cut index
+//   sample    the record is a sample: marks start out at the cut's edges
 //
 // Two things always hold after a change: the region splits no cut (but where the
 // limits do), and it holds every mark that will be saved.
@@ -55,6 +56,7 @@ export function createDraft(flag) {
     verdicts: {},
     marks: [],
     stash: {},
+    sample: flag.kind === 'sample',
     nextId: 1,
   };
   if (!saved) return draft;
@@ -218,7 +220,10 @@ function within(judge, { start, end }) {
 
 function prefill(judge, draft, index) {
   const cut = judge.cuts[index];
-  const times = wordTimes(judge, cut);
+  // Not where Whisper heard the word, for a sample: word times are what some ways of
+  // cutting are made from, and an edge accepted there would favour them. A cut's own
+  // edges are plainly too wide, so they get moved.
+  const times = draft.sample ? [] : wordTimes(judge, cut);
   const marks = [...draft.marks];
   let nextId = draft.nextId;
   const phrases = cut.phrases.length > 0 ? cut.phrases : [''];
@@ -450,6 +455,11 @@ export function claim(judge, draft) {
 
 /** A review that can be saved but does not touch what was flagged: a word of doubt, or null. */
 export function doubt(kind, judge, draft) {
+  if (kind === 'sample') {
+    return cutsToJudge(judge, draft.region).length > 0
+      ? null
+      : 'This clip was added for its cut, and no cut is in this stretch. Widen it to judge one.';
+  }
   if (kind === 'missed') {
     return liveMarks(judge, draft).length > 0
       ? null
@@ -487,7 +497,8 @@ export function nextToReview(flags, id) {
   return round.find((flag) => !flag.reviewed && flag.clip_status === 'captured') ?? null;
 }
 
-export const kindName = (kind) => (kind === 'missed' ? 'Missed a swear' : 'Bad cut');
+const KINDS = { missed: 'Missed a swear', bad_cut: 'Bad cut', sample: 'Swear' };
+export const kindName = (kind) => KINDS[kind] ?? 'Clip';
 
 const FLAG_ID = /^\d{8}-\d{6}-[0-9a-f]{8}$/;
 export const flagIdFromHash = (hash) => {
@@ -625,9 +636,8 @@ export function peaks(samples, rate, view, columns) {
 
 // --- Playing ---------------------------------------------------------------
 
-/** What is muted in each way of listening: 'original', 'cut' or 'marked'. */
-export function mutedSpans(judge, draft, mode) {
-  const spans = mode === 'cut' ? judge.cuts : mode === 'marked' ? liveMarks(judge, draft) : [];
+/** Stretches in order, those that meet made one. */
+function union(spans) {
   const merged = [];
   for (const { start, end } of [...spans].sort((a, b) => a.start - b.start)) {
     const last = merged.at(-1);
@@ -635,6 +645,16 @@ export function mutedSpans(judge, draft, mode) {
     else merged.push({ start, end });
   }
   return merged;
+}
+
+/**
+ * What is muted in each way of listening: 'original', 'cut', 'marked', or a variant's
+ * `variantMode`.
+ */
+export function mutedSpans(judge, draft, mode, variants = []) {
+  if (mode === 'cut') return union(judge.cuts);
+  if (mode === 'marked') return union(liveMarks(judge, draft));
+  return union(variants.find((variant) => variantMode(variant.name) === mode)?.cuts ?? []);
 }
 
 /**
@@ -709,6 +729,220 @@ export function nudgeFor({ key, shift = false }) {
   return 0;
 }
 
+// --- Other ways of cutting -------------------------------------------------
+//
+// A *variant* is what one evaluator report cuts in a clip: {name, run, cuts}. They are
+// compared with the saved marks and with each other, never with the player's own cuts:
+// those came from another transcription, whose word times differ for other reasons.
+
+/** The report the others are compared with. */
+export const BASELINE = 'baseline';
+
+export const variantMode = (name) => `variant ${name}`;
+
+/** A report's name as it is shown. */
+export function variantName(name) {
+  if (name === 'profiles') return 'Word profiles';
+  const spaced = name.replaceAll('-', ' ').trim() || name;
+  return spaced[0].toUpperCase() + spaced.slice(1);
+}
+
+/** What a report was made with, for beside its name; '' when it does not say. */
+export function runText(run) {
+  const made = run?.started_at ? new Date(run.started_at) : null;
+  const when = made && !Number.isNaN(made.getTime()) ? made.toLocaleString() : run?.started_at;
+  return [run?.model, run?.padding, when].filter(Boolean).join(', ');
+}
+
+/** How far apart two runs over the same clips may start, ms; the second only cuts anew. */
+const RUNS_APART = 3 * 60 * 60 * 1000;
+
+/**
+ * Why two reports may differ by more than what is being tried, or ''. Not for padding,
+ * which may be the very thing, nor for what a report does not say.
+ */
+export function unlikeText(a, b) {
+  const reasons = [];
+  if (a?.model && b?.model && a.model !== b.model) reasons.push('different models');
+  // NaN, when either is no time, is not more than anything.
+  if (a?.started_at && b?.started_at && Math.abs(new Date(a.started_at) - new Date(b.started_at)) > RUNS_APART) {
+    reasons.push('hours apart');
+  }
+  return reasons.length > 0
+    ? `These two reports were not made alike: ${reasons.join(', and ')}. Make both again before trusting the difference.`
+    : '';
+}
+
+const isMarked = (flag) => flag.review?.outcome === 'marked';
+
+/**
+ * The variants the user may be shown: none until the clip has its marks. Seeing where
+ * another way of cutting puts an edge would put it in the user's mind too.
+ */
+export const variantsToShow = (flag) => (isMarked(flag) ? (flag.variants ?? []) : []);
+
+/** The record as it may be shown and copied: without variants that may not be seen yet. */
+export const withoutAnswers = (flag) => ({ ...flag, variants: variantsToShow(flag) });
+
+const lengthOf = (spans) => spans.reduce((sum, { start, end }) => sum + end - start, 0);
+const clipTo = (spans, from, to) =>
+  spans
+    .filter((span) => overlaps(span, from, to))
+    .map(({ start, end }) => ({ start: Math.max(start, from), end: Math.min(end, to) }));
+
+/**
+ * How `cuts` do against a saved review, within its region:
+ *
+ *   marks    real swears, those on the list: the evaluator cannot score the others either
+ *   covered  of those, how many one cut holds whole
+ *   leak     seconds of them left to be heard, and `worst`, the most of any one
+ *   extra    seconds cut and not marked
+ *   wrong    cuts that touch no mark
+ *
+ * A cut over a swear on no list is neither extra nor wrong: it is a swear all the same. The
+ * evaluator, which is never told of that swear, would still call the cut a false positive.
+ *
+ * A cut centred outside the region is not counted as wrong, as in the evaluator: it may
+ * be for a swear out there that nobody judged. Its part inside is still `extra`.
+ */
+export function score(review, cuts) {
+  const [from, to] = review.region;
+  const swears = review.swears;
+  const marks = swears.filter((swear) => swear.on_list);
+  const muted = union(clipTo(cuts, from, to));
+  const result = { marks: marks.length, covered: 0, leak: 0, worst: 0, extra: 0, wrong: 0 };
+  for (const mark of marks) {
+    // To the millisecond, which is what times are kept to: 0.1 + 0.2 must not leak.
+    if (cuts.some((cut) => round(mark.start - cut.start) >= 0 && round(cut.end - mark.end) >= 0)) {
+      result.covered++;
+    }
+    const heard = round(mark.end - mark.start - lengthOf(clipTo(muted, mark.start, mark.end)));
+    result.leak += heard;
+    result.worst = Math.max(result.worst, heard);
+  }
+  const wanted = union(swears);
+  const needed = wanted.reduce((sum, mark) => sum + lengthOf(clipTo(muted, mark.start, mark.end)), 0);
+  result.leak = round(result.leak);
+  result.extra = round(lengthOf(muted) - needed);
+  result.wrong = cuts.filter((cut) => {
+    const middle = (cut.start + cut.end) / 2;
+    return from <= middle && middle <= to && !swears.some((swear) => overlaps(swear, cut.start, cut.end));
+  }).length;
+  return result;
+}
+
+const add = (a, b) => ({
+  marks: a.marks + b.marks,
+  covered: a.covered + b.covered,
+  leak: round(a.leak + b.leak),
+  worst: Math.max(a.worst, b.worst),
+  extra: round(a.extra + b.extra),
+  wrong: a.wrong + b.wrong,
+});
+
+const named = (flag, name) => (flag.variants ?? []).find((variant) => variant.name === name);
+
+/** The names of what can be compared with the baseline, over these records. */
+export const otherVariants = (flags) =>
+  [...new Set(flags.flatMap((flag) => variantsToShow(flag).map(({ name }) => name)))]
+    .filter((name) => name !== BASELINE)
+    .sort();
+
+/**
+ * The baseline and one other over the reviewed clips that both reports have: `clips` of
+ * `reviewed`. Clips kept as "silent, no cut" have no marks and are not among them.
+ */
+function total(flags, name) {
+  const reviewed = flags.filter(isMarked);
+  const both = reviewed.filter((flag) => named(flag, BASELINE) && named(flag, name));
+  const sum = (which) =>
+    both
+      .map((flag) => score(flag.review, named(flag, which).cuts))
+      .reduce(add, { marks: 0, covered: 0, leak: 0, worst: 0, extra: 0, wrong: 0 });
+  return { clips: both.length, reviewed: reviewed.length, baseline: sum(BASELINE), other: sum(name) };
+}
+
+/** Samples and flags apart: flags are mostly failures, for that is why they were made. */
+export const totals = (flags, name) => ({
+  samples: total(flags.filter((flag) => flag.kind === 'sample'), name),
+  flags: total(flags.filter((flag) => flag.kind !== 'sample'), name),
+});
+
+/** A score as the cells of a row. */
+export const scoreCells = ({ marks, covered, leak, worst, extra, wrong }) => [
+  marks === 0 ? 'no swears' : `${covered} of ${marks}`,
+  marks > 1 && leak > 0 ? `${seconds(leak)} s, worst ${seconds(worst)} s` : `${seconds(leak)} s`,
+  `${seconds(extra)} s`,
+  String(wrong),
+];
+
+// --- Adding swears from a video --------------------------------------------
+
+/** The most swears that can be asked for at once; the server's limit. */
+export const MAX_SAMPLES = 50;
+
+/** How often to ask how many swears there are, ms. */
+export const SAMPLE_POLL = 3000;
+
+/**
+ * How often to keep the video's Watch Session going, ms. Seldom, as it moves the session's one
+ * playhead to the start, from under whoever has opened the video since.
+ */
+export const SAMPLE_BEAT = 45_000;
+
+/** How long a Watch Session at work outlives its last heartbeat, ms: the server's IdleTimeout. */
+export const SESSION_IDLE = 120_000;
+
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+
+/** The video's id in a YouTube link, or in what was typed on its own; else null. */
+export function videoIdFrom(text) {
+  const typed = text.trim();
+  if (VIDEO_ID.test(typed)) return typed;
+  let url;
+  try {
+    url = new URL(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.replace(/^(www|m|music)\./, '');
+  const [, first, second] = url.pathname.split('/');
+  const id =
+    host === 'youtu.be' ? first
+    : host !== 'youtube.com' ? null
+    : first === 'watch' ? url.searchParams.get('v')
+    : ['shorts', 'live', 'embed'].includes(first) ? second
+    : null;
+  return id && VIDEO_ID.test(id) ? id : null;
+}
+
+/** Reads how many are wanted, or null when it is not a number the server takes. */
+export function parseCount(text) {
+  const count = /^\s*\d{1,3}\s*$/.test(text) ? Number(text) : 0;
+  return count >= 1 && count <= MAX_SAMPLES ? count : null;
+}
+
+/** Whether a Watch Session is still at work, and so someone may be watching. */
+export const isWorking = (session) =>
+  ['queued', 'fetching', 'preparing', 'transcribing'].includes(session?.state);
+
+/** Whether it stopped without a result, for a reason that asking for the swears will give. */
+export const hasFailed = (session) => ['failed', 'unsupported'].includes(session?.state);
+
+/** What is said meanwhile; `theirs` when the session is someone else's. */
+export const waitingText = ({ heard, wanted }, theirs) =>
+  theirs
+    ? `This video is already being filtered, so this waits for that: heard ${heard} of ${wanted}. It can stay at ${heard} until nearly all of it is heard.`
+    : `Listening… heard ${heard} of ${wanted}`;
+
+/** What came of asking for `wanted` swears, once there is an answer. */
+export function addedText({ heard, wanted, ids }) {
+  const swears = (n) => (n === 1 ? '1 swear' : `${n} swears`);
+  if (ids.length === 0) return 'All of it has been heard, and there is no swear in it you do not have already.';
+  const made = `Added ${swears(heard)} in ${ids.length === 1 ? '1 clip' : `${ids.length} clips`}.`;
+  return heard < wanted ? `${made} That is all there are.` : made;
+}
+
 // --- Details ---------------------------------------------------------------
 
 const words = (key) => key.replaceAll('_', ' ');
@@ -730,7 +964,8 @@ export function details(flag) {
   };
   const rows = (object) =>
     object ? Object.entries(object).map(([key, value]) => [words(key), line(value)]) : [['', 'not recorded']];
-  const { video, clip, player, player_cuts, analysis, configuration, review, judge, ...own } = flag;
+  const { video, clip, player, player_cuts, analysis, configuration, review, judge, variants, sample, ...own } = flag;
+  if (sample) own.sample = [sample.from, sample.to];
   return [
     ['Flag', rows(own)],
     ['Player when flagged', rows(player)],

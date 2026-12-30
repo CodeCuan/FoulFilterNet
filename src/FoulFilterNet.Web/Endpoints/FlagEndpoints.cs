@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FoulFilterNet.Sources;
 using FoulFilterNet.Watch;
 using FoulFilterNet.Web.Contracts;
 using FoulFilterNet.Web.Flags;
@@ -9,7 +11,8 @@ namespace FoulFilterNet.Web.Endpoints;
 /// <summary>
 /// Flags: what the player saves when the viewer says a cut was missed or wrong, and
 /// what the review page reads and writes (docs/09-flag-review-plan.md; the wire
-/// contract is spelt out under F01 in docs/STATUS.md).
+/// contract is spelt out under F01 in docs/STATUS.md), and samples of a video's
+/// ordinary swears (docs/10-real-clips-plan.md).
 /// </summary>
 /// <remarks>
 /// <b>Exposure.</b> As for <see cref="WatchEndpoints"/>: no CORS policy, and a JSON
@@ -27,6 +30,7 @@ public static class FlagEndpoints
 
         var flags = app.MapGroup("/flags").AddEndpointFilter(AnswerRefusalsAsync);
         flags.MapPost("", CreateAsync);
+        flags.MapPost("/samples", CreateSamplesAsync);
         flags.MapGet("", List);
         flags.MapGet("/{id}", Get);
         flags.MapPatch("/{id}", ChangeNoteAsync);
@@ -76,6 +80,7 @@ public static class FlagEndpoints
     private static async Task<IResult> CreateAsync(
         HttpRequest http,
         FlagStore store,
+        FlagVariants variants,
         FlagCapture capture,
         FlagAnalyst analyst,
         WatchSessionManager sessions,
@@ -86,13 +91,7 @@ public static class FlagEndpoints
     {
         var request = await ReadAsync<FlagRequest>(http, cancellationToken);
         var requestId = FlagRequests.RequestId(request.RequestId);
-        if (!videos.TryRead(request.Provider, request.VideoId, out var video))
-        {
-            throw new FlagRefusedException(
-                "Not a video this service can watch: provider must be 'youtube', and video_id its 11 characters."
-            );
-        }
-
+        var video = Video(videos, request.Provider, request.VideoId);
         var position = FlagRequests.Position(request.Position);
         var kind = FlagRequests.Kind(request.Kind);
         var cuts = FlagRequests.PlayerCuts(request, position);
@@ -122,15 +121,7 @@ public static class FlagEndpoints
                 CreatedAt = now,
                 Kind = kind,
                 Position = position,
-                Video = new FlagVideo(
-                    video.Provider,
-                    video.Id,
-                    video.IsYouTube ? video.WatchUrl : null,
-                    null,
-                    FlagText.Optional(request.Title ?? session?.Title, FlagText.MaxTitleLength),
-                    FlagText.Optional(request.Channel, FlagText.MaxTitleLength),
-                    null
-                ),
+                Video = Video(video, request.Title ?? session?.Title, request.Channel),
                 Clip = new FlagClip(FlagClipStatus.Pending),
                 PlayerCuts = cuts,
                 Analysis = FlagAnalyst.FromSession(session, FlagRequests.Around(position)),
@@ -141,37 +132,201 @@ public static class FlagEndpoints
 
         if (!created)
         {
-            return View(flag);
+            return View(flag, variants);
         }
 
         capture.Wake();
         http.HttpContext.Response.Headers.Location = $"/flags/{flag.Id}";
-        return View(flag, StatusCodes.Status201Created);
+        return View(flag, variants, StatusCodes.Status201Created);
     }
+
+    /// <summary>
+    /// Make samples of the video's next swears, once enough are known. Starts nothing: the
+    /// page keeps the Watch Session going and asks again until this is not a 202.
+    /// </summary>
+    private static async Task<IResult> CreateSamplesAsync(
+        HttpRequest http,
+        FlagStore store,
+        FlagCapture capture,
+        FlagAnalyst analyst,
+        WatchVideos videos,
+        TimeProvider time,
+        CancellationToken cancellationToken
+    )
+    {
+        var request = await ReadAsync<FlagSamplesRequest>(http, cancellationToken);
+        var requestId = FlagRequests.RequestId(request.RequestId);
+        var video = Video(videos, request.Provider, request.VideoId);
+        var wanted = FlagRequests.Count(request.Count);
+
+        // Before asking what is heard: the session may be gone since the first answer.
+        if (store.SamplesOf(requestId) is { Count: > 0 } before)
+        {
+            return MadeBefore(before);
+        }
+
+        FlagHearing? hearing;
+        try
+        {
+            hearing = await analyst.HearAsync(video, cancellationToken);
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new FlagRefusedException(
+                StatusCodes.Status503ServiceUnavailable,
+                exception.Message
+            );
+        }
+
+        if (hearing is null)
+        {
+            throw new FlagRefusedException(
+                StatusCodes.Status409Conflict,
+                "Nothing has been heard of this video. Start it first: play it on YouTube, or add it on the review page."
+            );
+        }
+
+        if (hearing.Failure is { } reason)
+        {
+            throw new FlagRefusedException(StatusCodes.Status409Conflict, reason);
+        }
+
+        var now = time.GetUtcNow();
+        var cuts = hearing.Cuts;
+        var sampling = new FlagSampling(0, []);
+        var (samples, created) = store.CreateSamples(requestId, now, records =>
+        {
+            sampling = FlagSamples.Choose(
+                cuts,
+                hearing.HeardTo,
+                [
+                    .. records
+                        .Where(flag =>
+                            flag.Video.Provider == video.Provider && flag.Video.VideoId == video.Id
+                        )
+                        .Select(FlagJudgement.RegionOf),
+                ],
+                wanted
+            );
+            return sampling.Heard >= wanted || hearing.IsComplete
+                ? [.. sampling.Samples.Select(Record)]
+                : [];
+        });
+
+        if (created)
+        {
+            capture.Wake();
+        }
+        else if (samples.Count > 0)
+        {
+            // The same request, twice at once.
+            return MadeBefore(samples);
+        }
+
+        return sampling.Heard >= wanted || hearing.IsComplete
+            ? Made(samples, sampling.Heard)
+            : Results.Json(
+                new FlagSamplesView(sampling.Heard, wanted, []),
+                statusCode: StatusCodes.Status202Accepted
+            );
+
+        IResult MadeBefore(IReadOnlyList<FlagRecord> made) =>
+            made.All(flag =>
+                flag.Video.Provider == video.Provider && flag.Video.VideoId == video.Id
+            )
+                ? Made(made, SwearsIn(made))
+                : throw new FlagRefusedException(
+                    StatusCodes.Status409Conflict,
+                    "This request_id was used for another video."
+                );
+
+        IResult Made(IReadOnlyList<FlagRecord> made, int heard) =>
+            Results.Json(
+                new FlagSamplesView(heard, wanted, [.. made.Select(flag => flag.Id)]),
+                statusCode: StatusCodes.Status201Created
+            );
+
+        Func<string, FlagRecord> Record(PlannedSample sample)
+        {
+            var position = sample.Cuts[0].Start;
+            return id => new FlagRecord
+            {
+                SchemaVersion = FlagRecord.CurrentVersion,
+                Id = id,
+                // Not one a client can send, so it can never be taken for a flag's.
+                RequestId = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{requestId}:{Math.Round(position * 1000):0}"
+                ),
+                CreatedAt = now,
+                Kind = FlagKinds.Sample,
+                Position = position,
+                Sample = sample.Region,
+                Video = Video(video, hearing.Title, null),
+                Clip = new FlagClip(FlagClipStatus.Pending),
+                Analysis = hearing.Analyse(FlagRequests.Around(position)),
+                Configuration = analyst.Configuration,
+            };
+        }
+    }
+
+    /// <summary>How many swears the samples were made for, from what each kept.</summary>
+    private static int SwearsIn(IEnumerable<FlagRecord> samples) =>
+        samples.Sum(flag =>
+            (flag.Analysis?.Hits ?? [])
+                .Where(hit =>
+                    flag.Sample is { } sample
+                    && new FlagSpan(sample.From, sample.To).Overlaps(hit.Start, hit.End)
+                )
+                .Sum(hit => FlagSamples.Swears(hit.Phrase))
+        );
+
+    private static VideoRef Video(WatchVideos videos, string? provider, string? id) =>
+        videos.TryRead(provider, id, out var video)
+            ? video
+            : throw new FlagRefusedException(
+                "Not a video this service can watch: provider must be 'youtube', and video_id its 11 characters."
+            );
+
+    private static FlagVideo Video(VideoRef video, string? title, string? channel) =>
+        new(
+            video.Provider,
+            video.Id,
+            video.IsYouTube ? video.WatchUrl : null,
+            null,
+            FlagText.Optional(title, FlagText.MaxTitleLength),
+            FlagText.Optional(channel, FlagText.MaxTitleLength),
+            null
+        );
 
     private static IResult List(FlagStore store) =>
         Results.Ok(new FlagListView([.. store.List().Select(FlagSummaryView.From)]));
 
-    private static IResult Get(string id, FlagStore store) =>
-        View(store.Find(id) ?? throw NoFlag());
+    private static IResult Get(string id, FlagStore store, FlagVariants variants) =>
+        View(store.Find(id) ?? throw NoFlag(), variants);
 
     private static async Task<IResult> ChangeNoteAsync(
         string id,
         HttpRequest http,
         FlagStore store,
+        FlagVariants variants,
         CancellationToken cancellationToken
     )
     {
         var note = FlagRequests.Note(
             (await ReadAsync<FlagNoteRequest>(http, cancellationToken)).Note
         );
-        return View(store.Update(id, flag => flag with { Note = note }) ?? throw NoFlag());
+        return View(
+            store.Update(id, flag => flag with { Note = note }) ?? throw NoFlag(),
+            variants
+        );
     }
 
     private static async Task<IResult> ReviewAsync(
         string id,
         HttpRequest http,
         FlagStore store,
+        FlagVariants variants,
         IBadWordsSource badWords,
         TimeProvider time,
         CancellationToken cancellationToken
@@ -198,11 +353,17 @@ public static class FlagEndpoints
             store.Update(
                 id,
                 flag => flag with { Review = FlagRequests.Review(request, flag, list, now) }
-            ) ?? throw NoFlag()
+            ) ?? throw NoFlag(),
+            variants
         );
     }
 
-    private static IResult CaptureAgain(string id, FlagStore store, FlagCapture capture)
+    private static IResult CaptureAgain(
+        string id,
+        FlagStore store,
+        FlagVariants variants,
+        FlagCapture capture
+    )
     {
         var flag =
             store.Update(
@@ -217,7 +378,7 @@ public static class FlagEndpoints
                     : flag with { Clip = new FlagClip(FlagClipStatus.Pending) }
             ) ?? throw NoFlag();
         capture.Wake();
-        return View(flag, StatusCodes.Status202Accepted);
+        return View(flag, variants, StatusCodes.Status202Accepted);
     }
 
     private static IResult Clip(string id, FlagStore store) =>
@@ -267,11 +428,19 @@ public static class FlagEndpoints
         }
     }
 
-    /// <summary>The record as it is stored, and <c>judge</c>: what the page works on, null until there is a clip.</summary>
-    private static IResult View(FlagRecord flag, int statusCode = StatusCodes.Status200OK)
+    /// <summary>
+    /// The record as it is stored; <c>judge</c>, what the page works on, null until there
+    /// is a clip; and <c>variants</c>, how the evaluator's reports cut it.
+    /// </summary>
+    private static IResult View(
+        FlagRecord flag,
+        FlagVariants variants,
+        int statusCode = StatusCodes.Status200OK
+    )
     {
         var view = JsonSerializer.SerializeToNode(flag, FlagJson.Stored)!.AsObject();
         view["judge"] = JsonSerializer.SerializeToNode(FlagJudgement.For(flag), FlagJson.Stored);
+        view["variants"] = JsonSerializer.SerializeToNode(variants.For(flag), FlagJson.Stored);
         return Results.Json<JsonObject>(view, statusCode: statusCode);
     }
 

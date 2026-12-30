@@ -3,9 +3,9 @@ using System.Text.Json;
 namespace FoulFilterNet.Web.Flags;
 
 /// <summary>
-/// The reviewed flags as an evaluator manifest: the format of
-/// <c>tests/fixtures/media/manifest.json</c>, and <c>scored</c>, the stretch each
-/// review speaks for.
+/// The clips as evaluator manifests, in the format of
+/// <c>tests/fixtures/media/manifest.json</c>: the reviewed ones with their swears and
+/// <c>scored</c>, the stretch each review speaks for, and all of them with neither.
 /// </summary>
 /// <remarks>
 /// Only a flag marked <see cref="FlagOutcomes.Marked"/> that has its clip is ground
@@ -59,6 +59,45 @@ public static class FlagManifest
             Options
         );
     }
+
+    /// <summary>
+    /// Every clip there is, for the evaluator to say how it would cut them
+    /// (<see cref="FlagVariants"/>). No ground truth and no <c>scored</c>, so nothing it
+    /// reports is set aside, and its scores mean nothing.
+    /// </summary>
+    public static string BuildClips(IEnumerable<FlagRecord> withClips)
+    {
+        ArgumentNullException.ThrowIfNull(withClips);
+
+        return JsonSerializer.Serialize(
+            new ClipList(
+                "FoulFilterNet.Web, from every captured clip",
+                "Nothing is marked here: for making variants with, not for scoring.",
+                [
+                    .. withClips
+                        .OrderBy(flag => flag.Id, StringComparer.Ordinal)
+                        .Select(flag => (flag.Id, Judgement: FlagJudgement.For(flag)))
+                        .Where(clip => clip.Judgement is not null)
+                        .Select(clip => new Clip(
+                            clip.Id + FlagStore.ClipExtension,
+                            "audio",
+                            clip.Judgement!.Duration,
+                            []
+                        )),
+                ]
+            ),
+            Options
+        );
+    }
+
+    private sealed record ClipList(string GeneratedBy, string Note, IReadOnlyList<Clip> Fixtures);
+
+    private sealed record Clip(
+        string File,
+        string Kind,
+        double Duration,
+        IReadOnlyList<Truth> Hits
+    );
 
     private sealed record Manifest(
         string GeneratedBy,

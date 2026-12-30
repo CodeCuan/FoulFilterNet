@@ -170,11 +170,17 @@ The data directory also holds `uploads/`, `outputs/`, `scratch/`,
 `watch-audio/`, `flags/` and the transcript cache `transcripts/`. On startup Web
 empties `uploads/` and `scratch/`; the rest are kept.
 
-`flags/` holds what you flagged while watching: a record (`<id>.json`) and up to
-50 s of the video's audio (`<id>.flac`) each, and `manifest.json`, the reviewed
-ones as a test set for the evaluator. They say what you watch and hold other
-people's audio, so they never leave this folder, and stay until you delete them
-on the review page. See [docs/09-flag-review-plan.md](docs/09-flag-review-plan.md).
+`flags/` holds what you flagged while watching, and the swears you added from a
+video: a record (`<id>.json`) and up to 50 s of the video's audio (`<id>.flac`)
+each. Beside them are two test sets for the evaluator, `manifest.json` (the reviewed
+ones) and `clips.json` (all that have audio, with no answers), and `variants/`, the
+reports you make to [compare ways of cutting](#comparing-ways-of-cutting). They say
+what you watch and hold other people's audio, so they never leave this folder, and
+stay until you delete them on the review page (reports you delete yourself). See
+[docs/09-flag-review-plan.md](docs/09-flag-review-plan.md) and
+[docs/10-real-clips-plan.md](docs/10-real-clips-plan.md). Do not run an older version
+on the same folder at the same time: it skips the added swears, and rewrites
+`manifest.json` without them (the records survive).
 
 #### Flagging while you watch
 
@@ -213,6 +219,29 @@ still to review come first; `/review#<id>` opens one directly.
 swear that is not on your Bad Words List is kept but not scored. The note is saved on its
 own. *Everything recorded with this flag* shows the player's state, the settings and what
 the filter heard, and copies it as JSON for a bug report.
+
+#### Adding swears from a video
+
+Flags only show what went wrong. For ordinary swears, open **Add swears from a video** on
+the review page, paste a YouTube link, say how many (1 to 50) and press **Add**. It counts
+up (*heard 4 of 10*) and then lists the clips, in the video's order. Leave the page open
+until then; **Stop** or leaving it adds nothing.
+
+- They are the video's first swears that you do not have a clip of yet, so asking the same
+  video again gives the next ones. Swears close together share a clip, and one cut over two
+  swears counts as two, so 10 can give 11.
+- They are swears today's filter *found*. They say nothing about the ones it misses.
+- Review them like flags. The green edges start at the edges of the cut, which is wider than
+  the swear, so expect to move both.
+- If the video is already being filtered, because you are watching it, the page waits for
+  that and leaves your viewing alone. It hears from where you are first, so the count can
+  stay at 0 until nearly all of the video is heard. A couple of minutes after you stop
+  watching, the page takes over.
+- A video YouTube will not hand over without a sign-in is refused, with the reason.
+
+Once a clip's review is saved, the page can also show how other ways of cutting do on it,
+and play them. *All clips together* at the top of the list gives the totals. Both need the
+reports described under [Comparing ways of cutting](#comparing-ways-of-cutting).
 
 A web video watched part way keeps two things until it is finished, so coming
 back to it — after the tab was closed, the session timed out, or the server
@@ -715,7 +744,7 @@ later run to be diffed against. By default the Bad Words List is exactly the
 manifest's phrases and the transcript cache is `<work>/transcripts`, so a fresh
 `--work` always transcribes. Like the CLI it never downloads weights.
 
-The flags you have reviewed are a second test set, on real audio. Score them with
+The clips you have reviewed are a second test set, on real audio. Score them with
 your own list, as a job would match it:
 
 ```powershell
@@ -728,8 +757,49 @@ dotnet run -c Release --project src/FoulFilterNet.Evaluation -- `
 Each of its fixtures has a `"scored": [from, to]`, the seconds the review speaks for.
 Reports centred outside it are ignored unless their cut overlaps a marked swear, and
 only censored time inside it is counted. **Compare this set only with itself**, one run
-against another: you flag what went wrong, so it is mostly failures, and its rates say
-nothing beside the generated fixtures'.
+against another: flags are mostly failures, for that is why you made them, and swears added
+from a video are all ones the filter found, so its rates say nothing beside the generated
+fixtures'.
+
+### Comparing ways of cutting
+
+To see and hear on the review page what a setting changes, make two reports of your clips
+with it off and on. Name the first `baseline`; the other is any name of small letters,
+digits and hyphens.
+
+```powershell
+$flags = "$env:LOCALAPPDATA\FoulFilterNet\flags"
+$work = "$env:TEMP\ff-compare"   # transcripts of what you watch: delete it afterwards
+$common = @(
+  "--manifest", "$flags\clips.json", "--innocent", "none.mp3",
+  "--bad-words", "$env:LOCALAPPDATA\FoulFilterNet\bad_words.txt",
+  "--transcripts", "$work\transcripts")
+
+dotnet run -c Release --project src/FoulFilterNet.Evaluation -- @common `
+  --work $work\baseline --json $flags\variants\baseline.json
+
+$env:Transcription__WordProfiles = "true"   # the setting to try
+dotnet run -c Release --project src/FoulFilterNet.Evaluation -- @common `
+  --work $work\profiles --json $flags\variants\profiles.json
+Remove-Item Env:Transcription__WordProfiles
+```
+
+`Transcription:WordProfiles` is only an example: it belongs to another branch (X07), and a
+build without it makes two equal reports. Use the same build, clips and list for both, and
+the same `--transcripts`, so that both cut the very same words. Make both again after adding
+clips; the page warns when the two used different models or were started more than three
+hours apart. `clips.json` holds no answers, so the scores these runs print mean nothing;
+the comparison is on the page, against your marks:
+
+| Column | Is |
+|---|---|
+| Swears covered | swears that one cut holds whole |
+| Heard anyway | seconds of swears left audible, and the worst single one |
+| Cut for nothing | seconds cut that you did not mark |
+| Cuts on no swear | cuts that touch nothing you marked |
+
+A clip shows this only once its review is saved, so that it cannot sway your marks. The
+totals keep added swears and flags apart, and count only clips in both reports.
 
 ## Configuration
 

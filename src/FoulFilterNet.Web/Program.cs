@@ -218,6 +218,13 @@ builder.Services.AddSingleton(provider => new FlagStore(
     provider.GetRequiredService<IOptions<StorageOptions>>().Value.FlagDirectory,
     provider.GetRequiredService<ILogger<FlagStore>>()
 ));
+builder.Services.AddSingleton(provider => new FlagVariants(
+    Path.Combine(
+        provider.GetRequiredService<IOptions<StorageOptions>>().Value.FlagDirectory,
+        "variants"
+    ),
+    provider.GetRequiredService<ILogger<FlagVariants>>()
+));
 builder.Services.AddSingleton<FlagAnalyst>();
 builder.Services.AddSingleton<FlagAudio>();
 builder.Services.AddSingleton<FlagCapture>();

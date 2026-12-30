@@ -102,11 +102,56 @@ public sealed class FlagAnalyst
             .MaxBy(analysis => analysis.Coverage.Sum(covered => covered.To - covered.From));
     }
 
+    /// <summary>
+    /// All that has been heard of <paramref name="video"/>: by its Watch Session, or by
+    /// the one that saved its Transcript. Null when there is neither.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The Bad Words List cannot be read.</exception>
+    public async Task<FlagHearing?> HearAsync(VideoRef video, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+
+        // Cancelled is as good as gone: nothing more will come of it.
+        if (_sessions.Find(video) is { State: not WatchState.Cancelled } session)
+        {
+            return new FlagHearing(
+                session.State.IsFailure()
+                    ? session.Reason ?? "The audio of this video could not be heard."
+                    : null,
+                session.Title,
+                session.Analysis,
+                stretch => FromSession(session, stretch)
+            );
+        }
+
+        return await SavedAsync(video, cancellationToken).ConfigureAwait(false) is { } saved
+            ? new FlagHearing(null, null, saved, stretch => FromSaved(saved, stretch))
+            : null;
+    }
+
     private async Task<FlagAnalysis?> FromTranscriptAsync(
         VideoRef video,
         FlagSpan stretch,
         CancellationToken cancellationToken
     )
+    {
+        try
+        {
+            return await SavedAsync(video, cancellationToken).ConfigureAwait(false) is { } saved
+                ? FromSaved(saved, stretch)
+                : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // No Bad Words List to read it with.
+            return null;
+        }
+    }
+
+    private static FlagAnalysis FromSaved(HitSnapshot saved, FlagSpan stretch) =>
+        Build("transcript", null, WireNames.Of(WatchState.Complete), true, saved, stretch);
+
+    private async Task<HitSnapshot?> SavedAsync(VideoRef video, CancellationToken cancellationToken)
     {
         // The store matches digests in any case, and a video's key is case-sensitive.
         var saved = await _transcripts
@@ -117,29 +162,13 @@ public sealed class FlagAnalyst
             return null;
         }
 
-        BadWordsList list;
-        try
-        {
-            list = _badWords.GetCurrent();
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
-
-        var progress = WatchProgress.FromTranscript(
-            new TranscriptionResult(saved.Segments, saved.Words),
-            list,
-            _sessions.CutPadding
-        );
-        return Build(
-            "transcript",
-            null,
-            WireNames.Of(WatchState.Complete),
-            true,
-            progress.Snapshot,
-            stretch
-        );
+        return WatchProgress
+            .FromTranscript(
+                new TranscriptionResult(saved.Segments, saved.Words),
+                _badWords.GetCurrent(),
+                _sessions.CutPadding
+            )
+            .Snapshot;
     }
 
     private static FlagAnalysis Build(
@@ -189,4 +218,39 @@ public sealed class FlagAnalyst
                 .. analysis.Segments.Where(segment => stretch.Overlaps(segment.Start, segment.End)),
             ],
         };
+}
+
+/// <summary>What has been heard of a whole video by now.</summary>
+/// <param name="Failure">Why nothing more will be heard, fit to show; null unless the session failed.</param>
+/// <param name="Title">The video's title, when the session knows it.</param>
+/// <param name="Heard">Null until the session has planned its windows.</param>
+/// <param name="Analyse">What a record of a stretch of it is to keep.</param>
+public sealed record FlagHearing(
+    string? Failure,
+    string? Title,
+    HitSnapshot? Heard,
+    Func<FlagSpan, FlagAnalysis?> Analyse
+)
+{
+    public bool IsComplete => Heard is { IsComplete: true };
+
+    public IReadOnlyList<FlagCut> Cuts =>
+        [
+            .. (Heard?.Hits ?? [])
+                .OrderBy(hit => hit.Start)
+                .Select(hit => new FlagCut(hit.Start, hit.End, hit.Phrase)),
+        ];
+
+    /// <summary>
+    /// Where the Coverage that begins at 0 ends; infinity once everything is heard, as a
+    /// saved Transcript's Coverage stops at its last word.
+    /// </summary>
+    public double HeardTo =>
+        IsComplete
+            ? double.PositiveInfinity
+            : Heard
+                ?.Coverage.Intervals.Where(covered => covered.From <= 0.0)
+                .Select(covered => covered.To)
+                .FirstOrDefault()
+                ?? 0.0;
 }

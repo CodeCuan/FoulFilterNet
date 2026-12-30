@@ -1,5 +1,8 @@
 # 09 — Flag and review (F01–F04)
 
+[10](10-real-clips-plan.md) (R01) adds swears taken from a video, and other ways of cutting
+a clip, to what is described here.
+
 ## Why
 
 Every timing number in this repository was measured on synthetic speech. On
@@ -64,6 +67,8 @@ audio, and says what the user watches). Kept until the user deletes it.
 flags/<id>.json      the flag: what was sent, what the server knew, the review
 flags/<id>.flac      the clip, once captured
 flags/manifest.json  every reviewed flag, in the evaluator's manifest format
+flags/clips.json     every captured clip, no hits and no scored region (10)
+flags/variants/      evaluator reports of clips.json, read and never written (10)
 ```
 
 `<id>` is `yyyyMMdd-HHmmss-` plus 8 random hex digits. Flat, because the evaluator
@@ -73,7 +78,7 @@ names its scratch and output after the file name.
 evaluator hears what Watch heard. Windows lie on a 22 s grid from the start of the
 file, so a clip cut anywhere else is windowed differently. With `m` the window of
 `TranscriptionWindows.Plan(duration)` whose share holds the playhead, the clip is
-`[plan[m-1].Start, plan[m].End]` (`m = 0`: windows 0 and 1; one window: all of it) -
+`[plan[m-1].Start, plan[m].End]` (a sample's holds the end of its region instead; `m = 0`: windows 0 and 1; one window: all of it) -
 50 s in the middle of a video, with at least 25 s before the playhead. `Plan` of
 the clip's own length then gives the same windows; a test asserts it. It is cut
 with an output `atrim`, never an input seek, which is 8 ms late on opus
@@ -107,10 +112,11 @@ writes, list, delete, manifest), `FlagCapture` (a hosted worker).
 |---|---|
 | `POST /flags` | `{request_id, provider, video_id, position, kind, title?, channel?, cuts?, session?, revision?, player?}` → 201 with the flag; the same `request_id` again → 200 with the same flag |
 | `GET /flags` | Summaries, newest first |
-| `GET /flags/{id}` | The whole record, and `judge`: the cuts, default region, limits, words and Coverage the page works on, clip-relative (exact contract: [STATUS.md](STATUS.md), F01) |
+| `GET /flags/{id}` | The whole record, and `judge`: the cuts, default region, limits, words and Coverage the page works on, clip-relative (exact contract: [STATUS.md](STATUS.md), F01); and `variants` (10) |
 | `PATCH /flags/{id}` | `{note}` |
 | `PUT /flags/{id}/review` | `{outcome, region: [from, to], cuts: [{start, end, verdict}], swears: [{phrase, start, end}]}`, clip-relative seconds; `outcome` is `marked` or `silent_no_cut` |
 | `POST /flags/{id}/capture` | Try the audio again |
+| `POST /flags/samples` | Swears from a video, as flags of kind `sample`, which `POST /flags` refuses (10) |
 | `GET /flags/{id}/clip` | The FLAC, with range support |
 | `DELETE /flags/{id}` | Record and clip |
 | `GET /review` | The page |
@@ -129,7 +135,8 @@ writes, list, delete, manifest), `FlagCapture` (a hosted worker).
   reason and can be retried from the page.
 - A pending capture counts as busy in `/activity`, so Doorman does not stop it.
 - **Ids:** `{id}` must match `^\d{8}-\d{6}-[0-9a-f]{8}$` before any path is built;
-  listing uses the same pattern, which is what keeps `manifest.json` out of it.
+  listing uses the same pattern, which is what keeps `manifest.json` and `clips.json`
+  out of it.
 - A JSON content type is demanded on every write, the body-less ones included, and
   there is no CORS policy, so another web page can neither create nor read flags.
   Bodies are capped at 64 KB and `player` has a fixed schema.

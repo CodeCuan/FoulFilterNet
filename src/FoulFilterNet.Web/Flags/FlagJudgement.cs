@@ -9,7 +9,7 @@ namespace FoulFilterNet.Web.Flags;
 /// server cannot disagree about which cuts need a verdict.
 /// </summary>
 /// <param name="Duration">The clip's length.</param>
-/// <param name="Position">The flag.</param>
+/// <param name="Position">The flag; a sample's first cut.</param>
 /// <param name="Cuts">Every cut in the clip, in order, held to it.</param>
 /// <param name="Region">The default Scored Region.</param>
 /// <param name="Limits">How far the region may be dragged.</param>
@@ -52,7 +52,7 @@ public sealed record FlagJudgement(
         }
 
         var duration = Times.Round(end - start);
-        var position = Math.Clamp(Times.Round(flag.Position - start), 0.0, duration);
+        var position = Within(flag.Position, start, duration);
         var cuts = CutsToJudge(flag, start, duration);
         var limits = new FlagSpan(
             start <= 0.0 ? 0.0 : EdgeSeconds,
@@ -65,7 +65,7 @@ public sealed record FlagJudgement(
             duration,
             position,
             cuts,
-            DefaultRegion(position, cuts, limits),
+            DefaultRegion(flag, start, position, cuts, limits),
             limits,
             [
                 .. (flag.Analysis?.Words ?? [])
@@ -85,6 +85,25 @@ public sealed record FlagJudgement(
                     )),
             ]
         );
+    }
+
+    /// <summary>
+    /// The stretch <paramref name="flag"/> speaks for, in seconds of the video: as it was
+    /// reviewed, or else as the page will first offer it. What lies in it is this
+    /// record's to judge, and no sample may take it too.
+    /// </summary>
+    public static FlagSpan RegionOf(FlagRecord flag)
+    {
+        ArgumentNullException.ThrowIfNull(flag);
+        if (For(flag) is { } judgement)
+        {
+            var region = flag.Review?.Region ?? judgement.Region;
+            var start = flag.Clip.Start ?? 0.0;
+            return new FlagSpan(Times.Round(region.From + start), Times.Round(region.To + start));
+        }
+
+        // No clip to hold it to yet, so all of the video's clock.
+        return Grow(Unheld(flag, 0.0, flag.Position), CutsToJudge(flag, 0.0, double.MaxValue));
     }
 
     /// <summary>
@@ -131,12 +150,34 @@ public sealed record FlagJudgement(
     }
 
     /// <summary>
-    /// <see cref="SecondsBefore"/> to <see cref="SecondsAfter"/> around the flag, grown
-    /// until it splits no cut, then held to <paramref name="limits"/>.
+    /// <see cref="Unheld"/>, grown until it splits no cut, then held to <paramref name="limits"/>.
     /// </summary>
-    private static FlagSpan DefaultRegion(double position, List<CutToJudge> cuts, FlagSpan limits)
+    private static FlagSpan DefaultRegion(
+        FlagRecord flag,
+        double start,
+        double position,
+        List<CutToJudge> cuts,
+        FlagSpan limits
+    )
     {
-        var region = new FlagSpan(position - SecondsBefore, position + SecondsAfter);
+        var region = Grow(Unheld(flag, start, position), cuts);
+        return new FlagSpan(
+            Times.Round(Math.Clamp(region.From, limits.From, limits.To)),
+            Times.Round(Math.Clamp(region.To, limits.From, limits.To))
+        );
+    }
+
+    /// <summary>
+    /// The sample's own stretch, counted from <paramref name="start"/>, or
+    /// <see cref="SecondsBefore"/> to <see cref="SecondsAfter"/> around the flag.
+    /// </summary>
+    private static FlagSpan Unheld(FlagRecord flag, double start, double position) =>
+        flag.Sample is { } sample
+            ? new FlagSpan(sample.From - start, sample.To - start)
+            : new FlagSpan(position - SecondsBefore, position + SecondsAfter);
+
+    private static FlagSpan Grow(FlagSpan region, List<CutToJudge> cuts)
+    {
         for (var grown = true; grown; )
         {
             grown = false;
@@ -151,10 +192,7 @@ public sealed record FlagJudgement(
             }
         }
 
-        return new FlagSpan(
-            Times.Round(Math.Clamp(region.From, limits.From, limits.To)),
-            Times.Round(Math.Clamp(region.To, limits.From, limits.To))
-        );
+        return region;
     }
 
     private static double Within(double seconds, double start, double duration) =>

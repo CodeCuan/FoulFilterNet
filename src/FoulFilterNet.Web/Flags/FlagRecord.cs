@@ -3,7 +3,7 @@ using FoulFilterNet.Domain;
 
 namespace FoulFilterNet.Web.Flags;
 
-/// <summary>What the user said was wrong.</summary>
+/// <summary>Why there is a record: what the user said was wrong, or that it was taken as a sample.</summary>
 public static class FlagKinds
 {
     /// <summary>A swear was heard.</summary>
@@ -12,7 +12,14 @@ public static class FlagKinds
     /// <summary>Something was cut that should not have been, or for too long.</summary>
     public const string BadCut = "bad_cut";
 
-    public static bool IsKnown(string? kind) => kind is Missed or BadCut;
+    /// <summary>Nobody clicked: one of a video's first swears (docs/10-real-clips-plan.md).</summary>
+    public const string Sample = "sample";
+
+    /// <summary>Whether a stored record may have it.</summary>
+    public static bool IsKnown(string? kind) => kind is Sample || IsRequestable(kind);
+
+    /// <summary>Whether <c>POST /flags</c> may ask for it: samples are made only by the server.</summary>
+    public static bool IsRequestable(string? kind) => kind is Missed or BadCut;
 }
 
 /// <summary>Where a flag's audio is.</summary>
@@ -70,8 +77,15 @@ public sealed record FlagRecord
     /// <summary>One of <see cref="FlagKinds"/>.</summary>
     public required string Kind { get; init; }
 
-    /// <summary>The playhead at the click.</summary>
+    /// <summary>The playhead at the click; for a sample, where its first cut starts.</summary>
     public required double Position { get; init; }
+
+    /// <summary>
+    /// The stretch to judge of a <see cref="FlagKinds.Sample"/>; null for any other. Left
+    /// out of the file then, so a flag is written as it was before there were samples.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FlagSample? Sample { get; init; }
 
     public string Note { get; init; } = string.Empty;
 
@@ -92,6 +106,9 @@ public sealed record FlagRecord
     public FlagReview? Review { get; init; }
 }
 
+/// <summary>A sample's stretch, in seconds of the video: its cuts and a margin either side.</summary>
+public sealed record FlagSample(double From, double To);
+
 /// <summary>Which video, and how to get back to it.</summary>
 /// <param name="WatchUrl">Null for a dev file.</param>
 /// <param name="ClipUrl">The watch page at the clip's start; null until captured, and for a dev file.</param>
@@ -106,7 +123,7 @@ public sealed record FlagVideo(
     double? Duration
 );
 
-/// <summary>The clip: the two transcription windows around the flag.</summary>
+/// <summary>The clip: the two transcription windows around the flag, or that end with the sample.</summary>
 /// <param name="Status">One of <see cref="FlagClipStatus"/>.</param>
 /// <param name="Error">Why it failed, fit to show; null otherwise.</param>
 /// <param name="Codec">The codec the audio was served in, before it became FLAC.</param>

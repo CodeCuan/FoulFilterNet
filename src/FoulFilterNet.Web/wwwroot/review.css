@@ -10,12 +10,19 @@
 .review :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 .shell { display: grid; grid-template-columns: 280px minmax(0, 1fr); }
-.flags { border-right: 1px solid var(--line); padding: 16px 12px; min-height: calc(100vh - 62px); }
+.side { border-right: 1px solid var(--line); padding: 16px 12px; min-height: calc(100vh - 62px); min-width: 0; }
+.adding { background: var(--panel); border-radius: 8px; padding: 9px 10px; margin-bottom: 14px; font-size: 14px; }
+.adding summary { cursor: pointer; font-weight: 600; }
+.adding > * + * { margin-top: 10px; }
+.adding .wide { display: grid; gap: 4px; }
+.review input.link-field { width: 100%; }
+.review input.count { width: 48px; text-align: right; }
 .flags h2 { font-size: 13px; color: var(--muted); font-weight: 500; margin: 0 10px 6px; }
 .flags h2:not(:first-child) { margin-top: 18px; }
 .flag { display: block; padding: 9px 10px; border-radius: 8px; border: 1px solid transparent; margin-bottom: 4px; color: var(--text); text-decoration: none; }
 .flag:hover { background: var(--panel); }
 .flag[aria-current] { background: var(--panel); border-color: var(--accent); }
+.flag.home { font-size: 14px; margin-bottom: 14px; }
 .flag b { display: block; font-weight: 600; font-size: 14px; }
 .flag span { display: block; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flag .ready { color: var(--accent); }
@@ -57,6 +64,12 @@
 .unheard { top: 20px; height: 172px; background: repeating-linear-gradient(135deg, #ffb84d26 0 6px, transparent 6px 14px); }
 .shade { top: 20px; height: 241px; background: #0b0e12b8; }
 .cut { top: 20px; height: 172px; background: #ff5d5d2b; border-inline: 1px dashed var(--err); }
+/* Another way of cutting, in a strip of its own: over the waveform it would be lost under
+   today's cut and the mark, which it nearly matches. */
+.wave:has(.other) { height: 287px; }
+.wave:has(.other) .shade { height: 267px; }
+.other { top: 263px; height: 20px; background: var(--accent); border-radius: 2px; }
+.other .tag { top: 1px; color: #9fcdff; }
 /* Below the cut's label, so that both can be read. */
 .mark { top: 46px; height: 146px; background: #37c97833; }
 .mark.chosen { background: #37c9784d; }
@@ -117,6 +130,14 @@
 .error { color: #ff8c8c; }
 .stops { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 14px; }
 
+.scores { display: grid; gap: 8px; overflow-x: auto; }
+.scores table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.scores caption { text-align: left; color: var(--muted); font-size: 12.5px; padding-bottom: 4px; }
+.scores th, .scores td { vertical-align: top; padding: 6px 18px 6px 0; border-top: 1px solid var(--line); border-bottom: 0; }
+.scores tbody th { color: var(--text); font-size: 14px; text-transform: none; letter-spacing: 0; }
+.scores thead th { border-top: 0; }
+.scores th .muted { display: block; max-width: 340px; }
+
 .details summary { cursor: pointer; padding: 4px 0; }
 .details h3 { margin: 16px 0 6px; font-size: 13px; }
 .details dl { margin: 0; display: grid; grid-template-columns: minmax(120px, 210px) minmax(0, 1fr); gap: 4px 14px; font-size: 12.5px; }
@@ -130,7 +151,8 @@
 
 @media (max-width: 900px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .flags { border-right: 0; border-bottom: 1px solid var(--line); min-height: 0; max-height: 190px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); align-content: start; }
+  .side { border-right: 0; border-bottom: 1px solid var(--line); min-height: 0; }
+  .flags { max-height: 190px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); align-content: start; }
   .flags h2 { grid-column: 1 / -1; }
   .review main { padding: 16px 16px 64px; }
 }

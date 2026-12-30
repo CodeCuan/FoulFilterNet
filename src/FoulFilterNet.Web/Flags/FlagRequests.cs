@@ -17,6 +17,14 @@ public sealed record FlagRequest(
     FlagPlayer? Player
 );
 
+/// <summary>The body of <c>POST /flags/samples</c>.</summary>
+public sealed record FlagSamplesRequest(
+    string? RequestId,
+    string? Provider,
+    string? VideoId,
+    int? Count
+);
+
 /// <summary>A cut in a request; <paramref name="Verdict"/> only in a review.</summary>
 public sealed record CutRequest(double? Start, double? End, string? Phrase, string? Verdict);
 
@@ -61,10 +69,18 @@ public static class FlagRequests
             );
 
     public static string Kind(string? kind) =>
-        FlagKinds.IsKnown(kind)
+        FlagKinds.IsRequestable(kind)
             ? kind!
             : throw new FlagRefusedException(
                 $"kind must be '{FlagKinds.Missed}' or '{FlagKinds.BadCut}'."
+            );
+
+    /// <summary>How many swears are wanted.</summary>
+    public static int Count(int? count) =>
+        count is >= 1 and <= FlagSamples.MaxCount
+            ? count.Value
+            : throw new FlagRefusedException(
+                $"count is required: a whole number from 1 to {FlagSamples.MaxCount}."
             );
 
     public static double Position(double? position) => Seconds(position, "position");

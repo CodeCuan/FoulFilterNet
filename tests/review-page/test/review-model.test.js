@@ -362,3 +362,180 @@ describe('the details', () => {
   it('say what was not recorded', () =>
     assert.deepEqual(sections.find((s) => s.heading.startsWith('Cuts')).rows, [['', 'not recorded']]));
 });
+
+describe('a sample', () => {
+  const sample = (changes) => flag({ kind: 'sample', ...changes });
+  const judged = (j) => m.setVerdict(j, m.createDraft(sample({ judge: j })), 0, 'good').marks;
+  it('is marked at the cut’s edges, though the word was heard', () => {
+    const [mark] = judged(judge());
+    assert.deepEqual([mark.start, mark.end, mark.startSet, mark.endSet], [27.4, 28.4, false, false]);
+  });
+  it('gets a mark for each phrase of a merged cut, each at the cut’s edges', () => {
+    const j = judge({ cuts: [{ start: 27, end: 30, phrase: 'damn+hell', phrases: ['damn', 'hell'] }] });
+    assert.deepEqual(judged(j).map((mark) => [mark.phrase, mark.start, mark.end]), [['damn', 27, 30], ['hell', 27, 30]]);
+  });
+  it('is doubted only when its cut is left out', () => {
+    const j = judge();
+    const draft = m.createDraft(sample({ judge: j }));
+    assert.equal(m.doubt('sample', j, draft), null);
+    assert.match(m.doubt('sample', j, { ...draft, region: { from: 5, to: 6 } }), /no cut is in this stretch/);
+  });
+  it('has its stretch among the details', () => {
+    const [own] = m.details(sample({ sample: { from: 1, to: 2.5 } }));
+    assert.deepEqual(own.rows.at(-1), ['sample', '1 to 2.5']);
+  });
+});
+
+describe('a score', () => {
+  const swear = (start, end, on_list = true) => ({ phrase: 'x', start, end, on_list });
+  const review = (...swears) => ({ outcome: 'marked', region: [10, 20], swears });
+  const cut = (start, end) => ({ start, end, phrase: 'x' });
+  const of = (swears, cuts) => m.score(review(...swears), cuts);
+
+  it('covers a mark one cut holds whole, its own edges included', () =>
+    assert.deepEqual(of([swear(12, 13)], [cut(12, 13)]), { marks: 1, covered: 1, leak: 0, worst: 0, extra: 0, wrong: 0 }));
+  it('does not cover one that sticks out by a millisecond', () =>
+    assert.deepEqual(of([swear(12, 13)], [cut(12.001, 13)]), { marks: 1, covered: 0, leak: 0.001, worst: 0.001, extra: 0, wrong: 0 }));
+  it('is not put off by how numbers are kept', () =>
+    assert.equal(of([swear(12.3, 13)], [cut(12.1 + 0.2 + 1e-9, 13)]).covered, 1));
+  it('needs one cut to hold it: two that meet inside it leave nothing to hear, but do not', () => {
+    const { covered, leak } = of([swear(12, 13)], [cut(11.5, 12.5), cut(12.5, 13.5)]);
+    assert.deepEqual([covered, leak], [0, 0]);
+  });
+  it('gives all of a swear that is not cut as heard', () =>
+    assert.deepEqual(of([swear(12, 12.4)], []), { marks: 1, covered: 0, leak: 0.4, worst: 0.4, extra: 0, wrong: 0 }));
+  it('gives the total heard, and the most of any one swear', () => {
+    const { leak, worst } = of([swear(12, 13), swear(15, 16)], [cut(12.1, 13), cut(15.02, 16)]);
+    assert.deepEqual([leak, worst], [0.12, 0.1]);
+  });
+  it('counts what is cut beside the marks, once', () => {
+    near(of([swear(12, 13)], [cut(11.5, 13.25)]).extra, 0.75);
+    near(of([swear(12, 13)], [cut(11.5, 13), cut(11.6, 13.25)]).extra, 0.75);
+  });
+  it('counts marks that overlap once', () =>
+    near(of([swear(12, 13), swear(12, 13)], [cut(11, 14)]).extra, 2));
+  it('counts a cut on no swear, and its seconds', () =>
+    assert.deepEqual(of([swear(12, 13)], [cut(12, 13), cut(15, 16)]), { marks: 1, covered: 1, leak: 0, worst: 0, extra: 1, wrong: 1 }));
+  it('takes a cut that only meets a mark for one on no swear', () =>
+    assert.equal(of([swear(12, 13)], [cut(13, 14)]).wrong, 1));
+  it('looks only inside the region', () =>
+    assert.deepEqual(of([], [cut(5, 6), cut(25, 26)]), { marks: 0, covered: 0, leak: 0, worst: 0, extra: 0, wrong: 0 }));
+  it('does not call a cut wrong that is centred outside, but counts its part inside', () => {
+    const { extra, wrong } = of([], [cut(19.5, 21)]);
+    assert.deepEqual([extra, wrong], [0.5, 0]);
+  });
+  it('does when it is centred on the region’s edge, as the evaluator does', () =>
+    assert.equal(of([], [cut(19, 21)]).wrong, 1));
+  it('covers a mark with a cut that runs on out of the region', () => {
+    const { covered, extra, wrong } = of([swear(19, 19.5)], [cut(18.9, 25)]);
+    assert.deepEqual([covered, extra, wrong], [1, 0.6, 0]);
+  });
+  it('does not hold a cut over a swear on no list against it', () => {
+    const result = of([swear(12, 13, false)], [cut(11.9, 13)]);
+    assert.deepEqual(result, { marks: 0, covered: 0, leak: 0, worst: 0, extra: 0.1, wrong: 0 });
+  });
+  it('leaves out a swear on no list', () =>
+    assert.deepEqual(of([swear(12, 13, false)], []), { marks: 0, covered: 0, leak: 0, worst: 0, extra: 0, wrong: 0 }));
+  it('reads as cells', () => {
+    assert.deepEqual(m.scoreCells({ marks: 2, covered: 1, leak: 0.12, worst: 0.1, extra: 1.5, wrong: 3 }),
+      ['1 of 2', '0.120 s, worst 0.100 s', '1.500 s', '3']);
+    assert.deepEqual(m.scoreCells({ marks: 0, covered: 0, leak: 0, worst: 0, extra: 0, wrong: 0 })[0], 'no swears');
+  });
+});
+
+describe('the totals', () => {
+  const marked = (swears = [{ phrase: 'x', start: 12, end: 13, on_list: true }]) =>
+    ({ outcome: 'marked', region: [10, 20], swears });
+  const variant = (name, start, end) => ({ name, cuts: [{ start, end, phrase: 'x' }] });
+  const base = variant('baseline', 11.5, 14);
+  const other = variant('profiles', 12.25, 13);
+  const clip = (kind, review, ...variants) => ({ kind, review, variants });
+  const both = clip('sample', marked(), base, other);
+
+  it('add up the clips both reports have', () => {
+    const { samples } = m.totals([both, both, clip('sample', marked(), base)], 'profiles');
+    assert.deepEqual([samples.clips, samples.reviewed], [2, 3]);
+    assert.deepEqual(samples.baseline, { marks: 2, covered: 2, leak: 0, worst: 0, extra: 3, wrong: 0 });
+    assert.deepEqual(samples.other, { marks: 2, covered: 0, leak: 0.5, worst: 0.25, extra: 0, wrong: 0 });
+  });
+  it('keep samples and flags apart', () => {
+    const { samples, flags } = m.totals([both, clip('missed', marked(), base, other), clip('bad_cut', marked(), base, other)], 'profiles');
+    assert.deepEqual([samples.clips, flags.clips], [1, 2]);
+  });
+  it('count a report that cuts nothing in a clip, unlike one without it', () => {
+    const { samples } = m.totals([clip('sample', marked(), base, { name: 'profiles', cuts: [] })], 'profiles');
+    assert.deepEqual([samples.clips, samples.other.leak], [1, 1]);
+  });
+  it('leave out what is not reviewed, or kept as silent', () => {
+    const { flags } = m.totals([clip('missed', null, base, other), clip('missed', { outcome: 'silent_no_cut' }, base, other)], 'profiles');
+    assert.deepEqual([flags.clips, flags.reviewed], [0, 0]);
+  });
+  it('are nothing without anything to compare', () =>
+    assert.equal(m.totals([both], null).samples.clips, 0));
+  it('offer every report but the baseline, of reviewed clips', () =>
+    assert.deepEqual(m.otherVariants([both, clip('sample', marked(), variant('a', 1, 2)), clip('sample', null, variant('b', 1, 2))]), ['a', 'profiles']));
+});
+
+describe('whether two reports were made alike', () => {
+  const run = (changes) => ({ model: 'turbo', padding: 'a', started_at: '2026-12-30T10:00:00+00:00', ...changes });
+  it('says nothing when they were', () => assert.equal(m.unlikeText(run(), run({ started_at: '2026-12-30T12:59:00+00:00' })), ''));
+  it('warns of another model', () => assert.match(m.unlikeText(run(), run({ model: 'base' })), /different models/));
+  it('warns when they are hours apart, whichever is first', () => {
+    const later = run({ started_at: '2026-12-30T13:01:00+00:00' });
+    assert.match(m.unlikeText(run(), later), /hours apart/);
+    assert.match(m.unlikeText(later, run()), /hours apart/);
+  });
+  it('gives both reasons', () =>
+    assert.match(m.unlikeText(run(), run({ model: 'base', started_at: '2026-12-31T10:00:00+00:00' })), /different models, and hours apart/));
+  it('does not mind padding, which may be what is tried', () => assert.equal(m.unlikeText(run(), run({ padding: 'b' })), ''));
+  it('does not guess at what a report leaves out', () => {
+    assert.equal(m.unlikeText(run(), run({ model: null, started_at: null })), '');
+    assert.equal(m.unlikeText(undefined, run()), '');
+    assert.equal(m.unlikeText(run({ started_at: 'whenever' }), run()), '');
+  });
+});
+
+describe('variants', () => {
+  const variants = [{ name: 'baseline', cuts: [{ start: 2, end: 3 }, { start: 1, end: 2 }] }];
+  const review = { outcome: 'marked' };
+  it('are kept back until the clip is marked', () => {
+    assert.deepEqual(m.variantsToShow({ variants, review: null }), []);
+    assert.deepEqual(m.variantsToShow({ variants, review: { outcome: 'silent_no_cut' } }), []);
+    assert.equal(m.variantsToShow({ variants, review }), variants);
+  });
+  it('are none from a service without them', () => assert.deepEqual(m.variantsToShow({ review }), []));
+  it('are heard like the others', () =>
+    assert.deepEqual(m.mutedSpans(judge(), fresh(), m.variantMode('baseline'), variants), [{ start: 1, end: 3 }]));
+  it('mute nothing once gone', () => assert.deepEqual(m.mutedSpans(judge(), fresh(), m.variantMode('x'), variants), []));
+  it('are not taken for a way of listening by their name', () => {
+    const named = [{ name: 'original', cuts: [{ start: 1, end: 2 }] }];
+    assert.deepEqual(m.mutedSpans(judge(), fresh(), 'original', named), []);
+  });
+  it('have names fit to read', () =>
+    assert.deepEqual(['baseline', 'profiles', 'wide-f-words', '-'].map(m.variantName), ['Baseline', 'Word profiles', 'Wide f words', '-']));
+  it('say what they were made with', () => {
+    assert.equal(m.runText({ model: 'turbo', padding: null, started_at: 'whenever' }), 'turbo, whenever');
+    assert.match(m.runText({ started_at: '2026-12-30T10:00:00+00:00' }), /2026/);
+    assert.equal(m.runText(undefined), '');
+  });
+});
+
+describe('a video to add from', () => {
+  const ID = 'jNQXAC9IVRw';
+  for (const typed of [
+    ID, ` ${ID} `, `https://www.youtube.com/watch?v=${ID}`, `https://www.youtube.com/watch?list=x&v=${ID}&t=5s`,
+    `youtube.com/watch?v=${ID}`, `https://m.youtube.com/watch?v=${ID}`, `https://youtu.be/${ID}?si=x`,
+    `https://www.youtube.com/shorts/${ID}`, `https://www.youtube.com/live/${ID}`,
+  ]) it(`is read from ${typed}`, () => assert.equal(m.videoIdFrom(typed), ID));
+  for (const typed of [
+    '', 'hello', 'https://www.youtube.com/', `https://example.com/watch?v=${ID}`, `https://youtube.com.evil.example/watch?v=${ID}`,
+    'https://www.youtube.com/watch?v=short', `https://www.youtube.com/watch?v=${ID}x`, 'https://youtu.be/../../etc', 'https://',
+  ]) it(`is not found in “${typed}”`, () => assert.equal(m.videoIdFrom(typed), null));
+  it('gives 1 to 50 swears', () =>
+    assert.deepEqual(['1', ' 50 ', '0', '51', '', '1.5', '-3', 'ten'].map(m.parseCount), [1, 50, null, null, null, null, null, null]));
+  it('says what came of it', () => {
+    assert.equal(m.addedText({ heard: 11, wanted: 10, ids: ['a', 'b'] }), 'Added 11 swears in 2 clips.');
+    assert.equal(m.addedText({ heard: 1, wanted: 10, ids: ['a'] }), 'Added 1 swear in 1 clip. That is all there are.');
+    assert.match(m.addedText({ heard: 0, wanted: 10, ids: [] }), /no swear in it you do not have already/);
+  });
+});

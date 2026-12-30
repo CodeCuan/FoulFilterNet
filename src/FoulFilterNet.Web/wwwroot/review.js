@@ -1,9 +1,10 @@
 // The review page (docs/09-flag-review-plan.md, F03): the flags, the clip's waveform and
 // the marks on it. What to do is decided in review-model.js and heard through
-// review-player.js; here it is drawn, and asked of the server.
+// review-player.js; here it is drawn, and asked of the server. Swears added from a video,
+// and other ways of cutting them, are docs/10-real-clips-plan.md (R01).
 //
-// Titles, channels, notes and words come from web pages and from the user, so they are
-// only ever given to the page as text nodes, and links only through safeLink.
+// Titles, channels, notes, words and reports come from web pages and from files, so they
+// are only ever given to the page as text nodes, and links only through safeLink.
 
 import * as model from './review-model.js';
 import { createPlayer } from './review-player.js';
@@ -12,11 +13,6 @@ const { seconds, clock } = model;
 const WAVE_HEIGHT = 172;
 /** A press that moves less than this is a click. */
 const DRAG_PIXELS = 3;
-const MODES = [
-  ['original', 'Original'],
-  ['cut', 'As cut today'],
-  ['marked', 'As marked'],
-];
 const VERDICTS = [
   ['good', 'Fine'],
   ['timing', 'Right swear, cut too long or short'],
@@ -64,17 +60,41 @@ export function createApi(fetch) {
     capture: (id) => json('POST', `${at(id)}/capture`),
     remove: (id) => call('DELETE', at(id)),
     clip: async (id) => (await call('GET', `${at(id)}/clip`)).arrayBuffer(),
+    /** The video's Watch Session as it stands, or null; asking does not keep it going. */
+    watching: async (videoId) => {
+      try {
+        return await json('GET', `/watch/youtube/${encodeURIComponent(videoId)}`);
+      } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    },
+    /** Starts the session, or keeps it going, from the video's start. */
+    watch: (videoId) => json('POST', '/watch', { provider: 'youtube', video_id: videoId, position: 0 }),
+    /** `done` once the samples are made; until then only how many swears there are so far. */
+    samples: async ({ requestId, videoId, count }) => {
+      const response = await call('POST', '/flags/samples', {
+        request_id: requestId, provider: 'youtube', video_id: videoId, count,
+      });
+      return { ...(await response.json()), done: response.status === 201 };
+    },
   };
 }
+
+/** Not `randomUUID`, which a page opened by the machine's name over http does not have. */
+const randomId = () =>
+  Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 // --- The page --------------------------------------------------------------
 
 /**
  * @param {{ document: Document, window: Window, root: HTMLElement, api: object,
- *           player: object, ask?: (text: string, yes: string) => Promise<boolean> }} deps
+ *           player: object, ask?: (text: string, yes: string) => Promise<boolean>,
+ *           newId?: () => string, now?: () => number }} deps
  *   `ask` puts a question and says whether it was agreed to; a dialog unless given.
+ *   `newId` names a request, so that one asked twice is answered once.
  */
-export function createReviewPage({ document, window, root, api, player, ask }) {
+export function createReviewPage({ document, window, root, api, player, ask, newId = randomId, now = Date.now }) {
   let flags = [];
   let listError = null;
   let flag = null;
@@ -93,6 +113,14 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
   /** The last thing used was the keyboard, so a focused button wants its own space key. */
   let byKeyboard = false;
   let restorePlayhead = null;
+  /** The request for a video's swears being worked on, or null. */
+  let adding = null;
+  /** When this page last kept each video's Watch Session going: by that it knows its own. */
+  const beats = new Map();
+  /** The variant shown beside the baseline, when it is there. */
+  let compared = null;
+  /** The reviewed records behind the totals, and `key`, which reviews they are. */
+  let totals = { key: null, turn: 0, state: 'none', error: null, records: [] };
 
   const current = () => (flag ? work.get(flag.id) : null);
 
@@ -156,7 +184,8 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
   const ui = {};
   function build() {
     ui.toasts = el('div', { id: 'toasts', role: 'status', 'aria-live': 'polite' });
-    ui.list = el('nav', { class: 'flags', 'aria-label': 'Flags' });
+    ui.list = el('nav', { class: 'flags', 'aria-label': 'Clips' });
+    buildAdding();
 
     ui.heading = el('h2');
     ui.about = el('div', { class: 'muted small' });
@@ -164,13 +193,14 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     ui.state = el('div', { class: 'panel', hidden: true });
 
     ui.play = button('Play', togglePlay, 'play', { title: 'Space' });
-    ui.modes = MODES.map(([key, label]) => [key, button(label, () => setMode(key))]);
+    ui.modes = el('div', { class: 'segments', role: 'group', 'aria-label': 'Listen to' });
     ui.time = el('span', { class: 'muted small' });
     ui.canvas = el('canvas', { 'aria-hidden': 'true' });
     ui.wave = el('div', { class: 'wave', onpointerdown: pressWave }, ui.canvas);
     ui.wave.addEventListener('wheel', turnWheel, { passive: false });
     ui.ticks = layer();
     ui.cuts = layer();
+    ui.others = layer();
     ui.marks = layer();
     ui.unheard = layer();
     ui.words = layer();
@@ -226,6 +256,16 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     ui.remove = button('Delete flag', deleteFlag, 'danger');
 
     ui.detailsBody = el('div');
+    ui.comparison = comparison();
+    ui.compared = el(
+      'section',
+      { class: 'panel', 'aria-label': 'How each way of cutting does here', hidden: true },
+      el('h3', {}, 'How each way of cutting does here'),
+      ui.comparison.picker,
+      ui.comparison.table,
+      el('div', { class: 'muted small' }, 'Against the marks you saved, in the stretch you judged. Choose one beside “Play” to hear and see it.'),
+    );
+
     ui.details = el(
       'details',
       { class: 'details', ontoggle: () => renderDetails() },
@@ -240,7 +280,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
         'div',
         { class: 'row' },
         ui.play,
-        el('div', { class: 'segments', role: 'group', 'aria-label': 'Listen to' }, ...ui.modes.map(([, b]) => b)),
+        ui.modes,
         ui.time,
         el('span', { class: 'grow' }),
         el(
@@ -289,6 +329,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
       ui.state,
       ui.board,
       ui.judging,
+      ui.compared,
       el(
         'section',
         { class: 'panel' },
@@ -301,19 +342,72 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
         { class: 'panel', 'aria-label': 'Save' },
         ui.saving,
         el('div', { class: 'row' }, ui.save, ui.silent, ui.discard, el('span', { class: 'grow' }), ui.remove),
-        el(
+        (ui.aboutSilent = el(
           'div',
           { class: 'muted small' },
           '“Stayed silent, but no cut here” is for sound that went away with no cut to blame. It is kept for debugging and not scored.',
-        ),
+        )),
       ),
       ui.details,
     );
     ui.empty = el('div', { class: 'muted' });
+    buildTotals();
     root.replaceChildren(
-      el('header', {}, el('h1', {}, 'Flags to review'), el('a', { href: '/' }, 'Filter a file')),
-      el('div', { class: 'shell' }, ui.list, el('main', {}, ui.empty, ui.flag)),
+      el('header', {}, el('h1', {}, 'Clips to review'), el('a', { href: '/' }, 'Filter a file')),
+      el(
+        'div',
+        { class: 'shell' },
+        el('div', { class: 'side' }, ui.adding, ui.list),
+        el('main', {}, ui.empty, ui.totals, ui.flag),
+      ),
       ui.toasts,
+    );
+  }
+
+  function buildAdding() {
+    const enter = (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      addSwears();
+    };
+    ui.video = el('input', {
+      type: 'text', class: 'link-field', autocomplete: 'off', spellcheck: false,
+      placeholder: 'https://www.youtube.com/watch?v=…', 'aria-describedby': 'adding', onkeydown: enter,
+    });
+    ui.count = el('input', {
+      type: 'text', class: 'count', inputMode: 'numeric', autocomplete: 'off', value: '10',
+      'aria-label': 'How many swears', 'aria-describedby': 'adding', onkeydown: enter,
+    });
+    ui.addVideo = button('Add', addSwears, 'add');
+    ui.stopVideo = button('Stop', () => endAdding('Stopped. Nothing was added.'), 'plain', { hidden: true });
+    ui.addingState = el('div', { id: 'adding', class: 'muted small', role: 'status' });
+    ui.adding = el(
+      'details',
+      { class: 'adding' },
+      el('summary', {}, 'Add swears from a video'),
+      el('label', { class: 'field wide' }, 'YouTube link', ui.video),
+      el('div', { class: 'row' }, 'First', ui.count, 'swears', el('span', { class: 'grow' }), ui.addVideo, ui.stopVideo),
+      ui.addingState,
+      el('div', { class: 'muted small' }, 'Swears you already have a clip of are passed over.'),
+    );
+  }
+
+  /** A picker of what to compare the baseline with, and room for the table of the two. */
+  const comparison = () => ({
+    picker: el('div', { class: 'segments', role: 'group', 'aria-label': 'Compare the baseline with' }),
+    table: el('div', { class: 'scores' }),
+  });
+
+  function buildTotals() {
+    ui.totalsComparison = comparison();
+    ui.totalsState = el('div', { class: 'muted small' });
+    ui.totals = el(
+      'section',
+      { class: 'panel', 'aria-label': 'How each way of cutting does over all', hidden: true },
+      el('h2', {}, 'How each way of cutting does over all'),
+      ui.totalsComparison.picker,
+      ui.totalsState,
+      ui.totalsComparison.table,
     );
   }
 
@@ -371,6 +465,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     const summary = flags.find((f) => f.id === flag?.id);
     if (summary && flag.clip.status === 'pending' && summary.clip_status !== 'pending') await reload();
     poll();
+    if (!openId) await loadTotals();
   }
 
   /** Asks again while any flag waits for its audio. */
@@ -393,6 +488,8 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     if (savedId !== id) savedId = null;
     render();
     if (id) await reload();
+    // Again each time: a report may have been made since.
+    else await loadTotals({ again: true });
   }
 
   async function reload() {
@@ -406,6 +503,15 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
       openError = error.status === 404 ? 'There is no such flag. It may have been deleted.' : error.message;
       render();
     }
+  }
+
+  /** Reads the open clip again, for what may have been added to it elsewhere: a report. */
+  async function reread() {
+    if (!flag || busy) return;
+    const before = flag;
+    const got = await api.get(before.id).catch(() => null);
+    // Saved, or left, meanwhile: what was read is the older.
+    if (got && flag === before && !busy) take(got);
   }
 
   /** Takes a flag as the server now has it, leaving what is in progress on it alone. */
@@ -428,6 +534,120 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     renderDetails();
     if (ui.note.value !== entry.note) ui.note.value = entry.note;
     if (flag.clip.status === 'captured') loadAudio();
+  }
+
+  // --- Adding swears from a video -----------------------------------------
+
+  function sayAdding(text, error = false) {
+    ui.addingState.className = error ? 'error small' : 'muted small';
+    setText(ui.addingState, text);
+    ui.addVideo.hidden = !!adding;
+    ui.stopVideo.hidden = !adding;
+    ui.video.disabled = ui.count.disabled = !!adding;
+  }
+
+  function endAdding(text, error = false) {
+    const focused = document.activeElement === ui.stopVideo;
+    window.clearTimeout(adding?.timer);
+    adding = null;
+    sayAdding(text, error);
+    // The button that had the focus has gone.
+    if (focused) ui.addVideo.focus();
+  }
+
+  function addSwears() {
+    if (adding) return;
+    const videoId = model.videoIdFrom(ui.video.value);
+    const count = model.parseCount(ui.count.value);
+    ui.video.setAttribute('aria-invalid', String(!videoId));
+    ui.count.setAttribute('aria-invalid', String(!count));
+    if (!videoId) {
+      sayAdding('That is not a link to a YouTube video.', true);
+      return ui.video.focus();
+    }
+    if (!count) {
+      sayAdding(`Ask for 1 to ${model.MAX_SAMPLES} swears.`, true);
+      return ui.count.focus();
+    }
+    const mine = (adding = { requestId: newId(), videoId, count, beating: false, beatAt: null, asked: false, timer: null });
+    sayAdding('Starting…');
+    ui.stopVideo.focus();
+    return askForSwears(mine);
+  }
+
+  /**
+   * Whether it is for this page to keep the session going. A heartbeat moves its one
+   * playhead, so a session at work that this page did not start is left to whoever is
+   * watching - until it is at work no more, for they may leave before it is done.
+   */
+  async function isOursToKeep({ videoId, asked }) {
+    if (now() - (beats.get(videoId) ?? -Infinity) < model.SESSION_IDLE) return true;
+    const session = await api.watching(videoId);
+    // One that failed is started again only for whoever has just pressed Add.
+    return !model.isWorking(session) && !(asked && model.hasFailed(session));
+  }
+
+  async function keepGoing(mine) {
+    mine.beating ||= await isOursToKeep(mine);
+    if (adding !== mine || !mine.beating) return;
+    if (mine.beatAt !== null && now() - mine.beatAt < model.SAMPLE_BEAT) return;
+    mine.beatAt = now();
+    beats.set(mine.videoId, mine.beatAt);
+    await api.watch(mine.videoId);
+  }
+
+  async function askForSwears(mine) {
+    try {
+      await keepGoing(mine);
+      if (adding !== mine) return;
+      mine.asked = true;
+      const answer = await api.samples(mine);
+      if (adding !== mine) {
+        // Stopped just too late: they are made, so say so and show them.
+        if (!answer.done) return;
+        if (!adding) sayAdding(model.addedText(answer));
+        return await refreshList();
+      }
+      if (answer.done) {
+        endAdding(model.addedText(answer));
+        polls = 0;
+        return await refreshList();
+      }
+      sayAdding(model.waitingText(answer, !mine.beating));
+    } catch (error) {
+      if (adding !== mine) return;
+      // A refusal is final: asked again, a fetch YouTube turned down would be tried over and
+      // over. No answer may only be a restart, and the same request twice is harmless.
+      if (error.status >= 400 && error.status < 500) return endAdding(error.message, true);
+      sayAdding(`${error.message} Trying again…`, true);
+      // After a restart there is no session, and nobody else to start one.
+      mine.beatAt = null;
+    }
+    mine.timer = window.setTimeout(() => askForSwears(mine), model.SAMPLE_POLL);
+  }
+
+  /** Reads every marked record, unless they are the ones already read and not `again`. */
+  async function loadTotals({ again = false } = {}) {
+    const marked = flags.filter((f) => f.outcome === 'marked');
+    const key = JSON.stringify(marked.map((f) => [f.id, f.reviewed_at]));
+    if (key === totals.key && !again) return;
+    const turn = totals.turn + 1;
+    totals = { ...totals, key, turn, state: 'loading', error: null };
+    renderTotals();
+    let read;
+    try {
+      const records = await Promise.all(marked.map((f) => api.get(f.id).catch((error) => {
+        // Deleted since the list was read.
+        if (error.status === 404) return null;
+        throw error;
+      })));
+      read = { state: 'ready', records: records.filter(Boolean) };
+    } catch (error) {
+      read = { state: 'failed', error: error.message, records: [], key: null };
+    }
+    if (totals.turn !== turn) return;
+    totals = { ...totals, ...read };
+    renderTotals();
   }
 
   async function loadAudio() {
@@ -536,7 +756,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
 
   // --- Listening ----------------------------------------------------------
 
-  const muted = () => model.mutedSpans(current().judge, current().draft, mode);
+  const muted = () => model.mutedSpans(current().judge, current().draft, mode, model.variantsToShow(flag));
   const playheadNow = () => (restorePlayhead === null ? (player.position() ?? current().playhead) : restorePlayhead);
 
   function pause() {
@@ -596,6 +816,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     mode = next;
     if (player.playing) player.setMuted(muted());
     renderPlaying();
+    renderBoard();
   }
 
   const playEdge = (time) => {
@@ -865,7 +1086,8 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
 
   async function deleteFlag() {
     const { id } = flag;
-    if (!(await ask('Delete this flag, its audio and its review? This cannot be undone.', 'Delete flag'))) return;
+    const what = whatItIs(flag);
+    if (!(await ask(`Delete this ${what}, its audio and its review? This cannot be undone.`, `Delete ${what}`))) return;
     const gone = await attempt(async () => {
       try {
         await api.remove(id);
@@ -879,15 +1101,20 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
       window.location.hash = '';
       await open(null);
     }
-    say('Flag deleted.');
+    say(what === 'flag' ? 'Flag deleted.' : 'Clip deleted.');
     await refreshList();
   }
 
   // --- Drawing ------------------------------------------------------------
 
+  const isSample = (f) => f.kind === 'sample';
+  /** Nobody flagged a sample. */
+  const whatItIs = (f) => (isSample(f) ? 'clip' : 'flag');
+
   function render() {
     renderList();
     renderEmpty();
+    renderTotals();
     ui.flag.hidden = !flag;
     if (!flag) return;
     renderHeading();
@@ -901,6 +1128,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
       renderAdd();
       renderSaving();
     }
+    renderCompared();
     renderPlaying();
     renderNote();
     ui.discard.hidden = !unsaved(flag.id);
@@ -914,6 +1142,11 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
       ['Reviewed', flags.filter((f) => f.reviewed)],
     ];
     const nodes = listError ? [el('p', { class: 'error small', role: 'alert' }, listError)] : [];
+    if (flags.length > 0) {
+      const home = el('a', { class: 'flag home', href: '#' }, 'All clips together');
+      if (!openId) home.setAttribute('aria-current', 'page');
+      nodes.push(home);
+    }
     for (const [name, members] of groups) {
       if (members.length === 0) continue;
       nodes.push(el('h2', {}, `${name} (${members.length})`));
@@ -955,10 +1188,10 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     else if (openId) content.push(el('p', {}, 'Opening…'));
     if (!openId || openError) {
       if (flags.length === 0 && !listError) {
-        content.push(el('p', {}, 'No flags yet. While a video plays, press Flag under the YouTube player when a swear gets through or a cut is wrong.'));
+        content.push(el('p', {}, 'No flags yet. While a video plays, press Flag under the YouTube player when a swear gets through or a cut is wrong. Or use “Add swears from a video”.'));
       } else if (next) {
-        content.push(el('p', {}, 'Choose a flag, or ', el('a', { href: `#${next.id}` }, 'start with the first to review'), '.'));
-      } else if (!listError) content.push(el('p', {}, 'Nothing is waiting for you. Choose a flag to look at it again.'));
+        content.push(el('p', {}, 'Choose a clip, or ', el('a', { href: `#${next.id}` }, 'start with the first to review'), '.'));
+      } else if (!listError) content.push(el('p', {}, 'Nothing is waiting for you. Choose a clip to look at it again.'));
     }
     ui.empty.replaceChildren(...content);
   }
@@ -969,7 +1202,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     const link = model.safeLink(video.clip_url) ?? model.safeLink(video.watch_url);
     const parts = [nameOf({ title: video.title, video_id: video.video_id })];
     if (video.channel) parts.push(' · ', video.channel);
-    parts.push(` · flagged ${new Date(flag.created_at).toLocaleString()}`);
+    parts.push(` · ${isSample(flag) ? 'added' : 'flagged'} ${new Date(flag.created_at).toLocaleString()}`);
     if (link) {
       parts.push(' · ', el(
         'a',
@@ -978,6 +1211,10 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
       ));
     }
     ui.about.replaceChildren(...parts);
+
+    // Only a flag can be about sound that went away: a sample is there for its cut.
+    ui.silent.hidden = ui.aboutSilent.hidden = isSample(flag);
+    setText(ui.remove, `Delete ${whatItIs(flag)}`);
 
     const next = model.nextToReview(flags, flag.id);
     ui.saved.hidden = !flag.review;
@@ -1072,6 +1309,17 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     keyed(ui.cuts, judge.cuts.map((cut, index) => ({ ...cut, index })), (cut) => cut.index, tagged('cut'), ({ node, label }, cut) => {
       tag(label, box(node, view, cut.start, cut.end), `cut today, ${(cut.end - cut.start).toFixed(2)} s`, 105);
     });
+    const heardAs = model.variantsToShow(flag).find(({ name }) => model.variantMode(name) === mode);
+    keyed(
+      ui.others,
+      (heardAs?.cuts ?? []).map((cut, index) => ({ ...cut, index })),
+      (cut) => cut.index,
+      tagged('other'),
+      ({ node, label }, cut) => {
+        const place = box(node, view, cut.start, cut.end);
+        tag(label, place, `${model.variantName(heardAs.name)}, ${(cut.end - cut.start).toFixed(2)} s`, 0);
+      },
+    );
     const live = model.liveMarks(judge, draft);
     keyed(ui.marks, live, (mark) => mark.id, tagged('mark'), ({ node, label }, mark) => {
       node.className = mark.id === entry.chosen ? 'mark chosen' : 'mark';
@@ -1103,6 +1351,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
 
     ui.selection.hidden = !entry.selection;
     if (entry.selection) box(ui.selection, view, entry.selection.from, entry.selection.to);
+    ui.flagged.hidden = isSample(flag);
     box(ui.flagged, view, judge.position, judge.position);
 
     placeEdge(ui.regionEdges.from, view, from, judge.limits, 'Start of the stretch being judged');
@@ -1197,8 +1446,129 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
   function renderPlaying() {
     setText(ui.play, player.playing ? 'Pause' : 'Play');
     ui.play.disabled = audio.state !== 'ready';
-    for (const [key, node] of ui.modes) node.setAttribute('aria-pressed', String(key === mode));
+    const variants = flag ? model.variantsToShow(flag) : [];
+    const modes = [
+      { key: 'original', label: 'Original' },
+      { key: 'cut', label: 'As cut today' },
+      ...variants.map(({ name, run }) => ({
+        key: model.variantMode(name), label: model.variantName(name), title: model.runText(run),
+      })),
+      { key: 'marked', label: 'As marked' },
+    ];
+    // Another clip, or this one no longer marked, may not have what was being heard.
+    if (!modes.some(({ key }) => key === mode)) setMode('original');
+    keyed(
+      ui.modes,
+      modes,
+      ({ key }) => key,
+      ({ key }) => ({ node: button('', () => setMode(key)) }),
+      ({ node }, { key, label, title = '' }) => {
+        setText(node, label);
+        node.title = title;
+        node.setAttribute('aria-pressed', String(key === mode));
+      },
+    );
     if (current()?.view) placePlayhead(playheadNow());
+  }
+
+  /** Offers `names` to compare with the baseline, when there is a choice, and says which it is. */
+  function pick({ picker }, names) {
+    const chosen = names.includes(compared) ? compared : (names[0] ?? null);
+    picker.hidden = names.length < 2;
+    keyed(
+      picker,
+      names,
+      (name) => name,
+      (name) => ({
+        node: button(model.variantName(name), () => {
+          compared = name;
+          renderCompared();
+          renderTotals();
+        }),
+      }),
+      ({ node }, name) => node.setAttribute('aria-pressed', String(name === chosen)),
+    );
+    return chosen;
+  }
+
+  const COLUMNS = ['Way of cutting', 'Swears covered', 'Heard anyway', 'Cut for nothing', 'Cuts on no swear'];
+  const scoreTable = (caption, rows) =>
+    el(
+      'table',
+      {},
+      el('caption', {}, caption),
+      el('thead', {}, el('tr', {}, ...COLUMNS.map((name) => el('th', { scope: 'col' }, name)))),
+      el('tbody', {}, ...rows.map(({ name, run, score }) => el(
+        'tr',
+        {},
+        el('th', { scope: 'row' }, model.variantName(name), ' ', el('span', { class: 'muted small' }, model.runText(run))),
+        ...model.scoreCells(score).map((cell) => el('td', {}, cell)),
+      ))),
+    );
+
+  const warnUnlike = (a, b) => {
+    const text = model.unlikeText(a, b);
+    return text ? [el('div', { class: 'warn small' }, text)] : [];
+  };
+
+  function renderCompared() {
+    const variants = flag ? model.variantsToShow(flag) : [];
+    ui.compared.hidden = variants.length === 0;
+    if (variants.length === 0) return;
+    const other = pick(ui.comparison, model.otherVariants([flag]));
+    const rows = [model.BASELINE, other]
+      .map((name) => variants.find((variant) => variant.name === name))
+      .filter(Boolean)
+      .map(({ name, run, cuts }) => ({ name, run, score: model.score(flag.review, cuts) }));
+    ui.comparison.table.replaceChildren(
+      ...warnUnlike(...rows.map(({ run }) => run)),
+      scoreTable('This clip', rows),
+      ...(rows.length < 2
+        ? [el('div', { class: 'muted small' }, 'Nothing to compare it with: only one of the two reports has this clip.')]
+        : []),
+    );
+  }
+
+  function renderTotals() {
+    const { records, state, error } = totals;
+    const waiting = state === 'loading' && records.length === 0 && flags.some((f) => f.outcome === 'marked');
+    ui.totals.hidden = !!openId || (records.length === 0 && !waiting && !error);
+    if (ui.totals.hidden) return;
+    const other = pick(ui.totalsComparison, model.otherVariants(records));
+    const { samples, flags: flagged } = model.totals(records, other);
+    const comparable = samples.clips + flagged.clips > 0;
+    let problem = '';
+    if (error) problem = `The reviewed clips could not be read. ${error}`;
+    else if (waiting) problem = 'Reading the reviewed clips…';
+    else if (!comparable) {
+      problem = 'To compare ways of cutting, make two reports of these clips with the evaluator, “baseline” and one more. The README says how, under “Comparing ways of cutting”.';
+    }
+    setText(ui.totalsState, problem);
+    ui.totalsState.hidden = !problem;
+
+    const runOf = (name) =>
+      records.flatMap((record) => record.variants ?? []).find((variant) => variant.name === name)?.run;
+    const part = (heading, set, about) => {
+      if (set.reviewed === 0) return [];
+      const counted = `${set.clips} of ${set.reviewed} reviewed ${set.reviewed === 1 ? 'clip' : 'clips'}`;
+      return [
+        el('h3', {}, heading),
+        set.clips > 0
+          ? scoreTable(counted, [
+            { name: model.BASELINE, run: runOf(model.BASELINE), score: set.baseline },
+            { name: other, run: runOf(other), score: set.other },
+          ])
+          : el('div', { class: 'small' }, counted),
+        el('div', { class: 'muted small' }, set.clips < set.reviewed ? `Only clips in both reports are counted. ${about}` : about),
+      ];
+    };
+    ui.totalsComparison.table.replaceChildren(...(comparable
+      ? [
+        ...warnUnlike(runOf(model.BASELINE), runOf(other)),
+        ...part('Swears added from videos', samples, 'Swears today’s filter found. This says nothing about ones it missed.'),
+        ...part('Flags', flagged, 'You flag what went wrong, so these are mostly failures.'),
+      ]
+      : []));
   }
 
   function renderCuts() {
@@ -1224,7 +1594,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
               { class: 'row' },
               el('strong', {}, cut.phrases.join(' + ') || cut.phrase),
               el('span', { class: 'muted small' },
-                `${seconds(cut.start)} to ${seconds(cut.end)}, ${(cut.end - cut.start).toFixed(2)} s. ${cut.source === 'player' ? 'The player was making this cut.' : 'Found by the filter; the player may not have had it yet.'}`),
+                `${seconds(cut.start)} to ${seconds(cut.end)}, ${(cut.end - cut.start).toFixed(2)} s. ${cut.source === 'player' ? 'The player was making this cut.' : isSample(flag) ? 'Found by the filter.' : 'Found by the filter; the player may not have had it yet.'}`),
               el('span', { class: 'grow' }),
               button('Listen', () => listenTo(cut), 'plain', { title: 'From 1 s before the cut to 1 s after it' }),
             ),
@@ -1343,7 +1713,11 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
       }
       parts.both.hidden = mark.startSet || mark.endSet;
       const lines = [];
-      if (!checked) lines.push(el('div', { class: 'warn' }, 'Placed by the filter’s own guess. Move each edge to where the swear really is, or accept it if it is right.'));
+      if (!checked) {
+        lines.push(el('div', { class: 'warn' }, isSample(flag)
+          ? 'Placed at the edges of the cut, which is wider than the swear. Move each edge to where the swear really is, or accept it if it is right.'
+          : 'Placed by the filter’s own guess. Move each edge to where the swear really is, or accept it if it is right.'));
+      }
       if (mark.onList === false) lines.push(el('div', { class: 'warn' }, 'Not on your Bad Words List. It is kept in this review but not scored, since the filter only looks for words on the list. To have it scored, add it to the list and save this review again.'));
       parts.about.replaceChildren(...lines);
       if (mark.cut === null && !checked) setText(lines[0], 'Placed at the playhead. Move each edge to where the swear really is, or accept it if it is right.');
@@ -1410,7 +1784,7 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
   }
 
   async function copyDetails() {
-    const text = JSON.stringify(flag, null, 2);
+    const text = JSON.stringify(model.withoutAnswers(flag), null, 2);
     try {
       await window.navigator.clipboard.writeText(text);
       say('Copied.');
@@ -1446,7 +1820,18 @@ export function createReviewPage({ document, window, root, api, player, ask }) {
     build();
     document.addEventListener('keydown', pressKey);
     document.addEventListener('pointerdown', () => (byKeyboard = false), true);
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshList());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      // A report may have been made while the user was away making it.
+      totals = { ...totals, key: null };
+      refreshList();
+      reread();
+    });
+    // Closed, or put by for the browser's back button, which would wake it as it was.
+    window.addEventListener('pagehide', () => {
+      if (adding) endAdding('Stopped when you left the page.');
+      window.clearTimeout(pollTimer);
+    });
     window.addEventListener('hashchange', () => open(model.flagIdFromHash(window.location.hash)));
     window.addEventListener('beforeunload', (event) => {
       if ([...work.keys()].some(unsaved)) event.preventDefault();

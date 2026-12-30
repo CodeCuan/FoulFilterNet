@@ -177,7 +177,13 @@ public sealed partial class FlagCapture : BackgroundService
         var length = await LengthAsync(audio.AudioPath, cancellationToken).ConfigureAwait(false);
         ThrowIfPast(flag.Position, length);
 
-        var plan = FlagClipPlan.For(length, flag.Position);
+        // A sample's from the end of its region: the region may not reach the last 3 s of
+        // a clip, which begin exactly where its window's share ends, so a clip planned
+        // from a cut that straddles that end could not be marked.
+        var plan = FlagClipPlan.For(
+            length,
+            flag.Sample is { } sample ? Math.Min(sample.To, length) : flag.Position
+        );
         Directory.CreateDirectory(_audio.DirectoryPath);
         var cut = Path.Combine(_audio.DirectoryPath, flag.Id + FlagStore.ClipExtension);
         try

@@ -4,7 +4,7 @@ namespace FoulFilterNet.Web.Flags;
 
 /// <summary>
 /// The flags on disk, in <c>flags/</c> under the data root: a JSON record and a FLAC
-/// clip each, and the manifest of the reviewed ones.
+/// clip each, and the manifests of the reviewed ones and of them all.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -29,6 +29,9 @@ public sealed partial class FlagStore
 {
     /// <summary>The manifest's name. It is not a flag id, so no listing takes it for one.</summary>
     public const string ManifestFileName = "manifest.json";
+
+    /// <summary>The name of the list of every clip, reviewed or not. Not a flag id either.</summary>
+    public const string ClipListFileName = "clips.json";
 
     /// <summary>What a clip is.</summary>
     public const string ClipExtension = ".flac";
@@ -71,7 +74,9 @@ public sealed partial class FlagStore
         }
     }
 
-    /// <summary>Every flag, newest first.</summary>
+    /// <summary>
+    /// Every flag, newest first; samples made together in the order they are in the video.
+    /// </summary>
     public IReadOnlyList<FlagRecord> List()
     {
         lock (_gate)
@@ -80,6 +85,7 @@ public sealed partial class FlagStore
             [
                 .. Flags()
                     .Values.OrderByDescending(flag => flag.CreatedAt)
+                    .ThenBy(flag => flag.Sample is null ? 0.0 : flag.Position)
                     .ThenByDescending(flag => flag.Id, StringComparer.Ordinal),
             ];
         }
@@ -120,24 +126,83 @@ public sealed partial class FlagStore
         ArgumentNullException.ThrowIfNull(make);
         lock (_gate)
         {
-            var flags = Flags();
-            var existing = flags.Values.FirstOrDefault(flag =>
-                string.Equals(flag.RequestId, requestId, StringComparison.Ordinal)
-            );
+            var existing = Flags()
+                .Values.FirstOrDefault(flag =>
+                    string.Equals(flag.RequestId, requestId, StringComparison.Ordinal)
+                );
             if (existing is not null)
             {
                 return (existing, false);
             }
 
-            string id;
-            do
-            {
-                id = FlagId.New(now);
-            } while (flags.ContainsKey(id) || File.Exists(RecordPath(id)));
-
-            var flag = make(id);
+            var flag = make(NewId(now));
             Save(flag);
             return (flag, true);
+        }
+    }
+
+    /// <summary>The samples saved for <paramref name="requestId"/>, in the video's order; empty when none are.</summary>
+    public IReadOnlyList<FlagRecord> SamplesOf(string requestId)
+    {
+        lock (_gate)
+        {
+            return
+            [
+                .. Flags()
+                    .Values.Where(flag =>
+                        flag.Kind == FlagKinds.Sample
+                        && flag.RequestId.StartsWith(requestId + ":", StringComparison.Ordinal)
+                    )
+                    .OrderBy(flag => flag.Position),
+            ];
+        }
+    }
+
+    /// <summary>
+    /// Save the samples <paramref name="make"/> builds, or return those already saved
+    /// for <paramref name="requestId"/>. It is given every record there is and answers
+    /// with one function to an id each, all under the lock, so that two requests at once
+    /// cannot take the same swear. When one cannot be written those before it are taken
+    /// back, as a few would look like the whole answer to whoever asked again. A process
+    /// killed half way does leave a few: this request is then answered with those, and
+    /// another one gets the rest.
+    /// </summary>
+    public (IReadOnlyList<FlagRecord> Flags, bool Created) CreateSamples(
+        string requestId,
+        DateTimeOffset now,
+        Func<IReadOnlyCollection<FlagRecord>, IReadOnlyList<Func<string, FlagRecord>>> make
+    )
+    {
+        ArgumentNullException.ThrowIfNull(make);
+        lock (_gate)
+        {
+            if (SamplesOf(requestId) is { Count: > 0 } existing)
+            {
+                return (existing, false);
+            }
+
+            var saved = new List<FlagRecord>();
+            try
+            {
+                foreach (var one in make(Flags().Values))
+                {
+                    var flag = one(NewId(now));
+                    Save(flag);
+                    saved.Add(flag);
+                }
+            }
+            catch
+            {
+                foreach (var flag in saved)
+                {
+                    TryDelete(RecordPath(flag.Id));
+                    Flags().Remove(flag.Id);
+                }
+
+                throw;
+            }
+
+            return (saved, saved.Count > 0);
         }
     }
 
@@ -240,6 +305,17 @@ public sealed partial class FlagStore
         }
     }
 
+    private string NewId(DateTimeOffset now)
+    {
+        string id;
+        do
+        {
+            id = FlagId.New(now);
+        } while (Flags().ContainsKey(id) || File.Exists(RecordPath(id)));
+
+        return id;
+    }
+
     private string RecordPath(string id) => Checked(id, RecordExtension);
 
     private string ClipPath(string id) => Checked(id, ClipExtension);
@@ -259,23 +335,25 @@ public sealed partial class FlagStore
     }
 
     /// <summary>
-    /// Derived from the records and rebuilt at the next start too, so failing to write
-    /// it fails nothing else.
+    /// Both lists are derived from the records and rebuilt at the next start too, so
+    /// failing to write them fails nothing else.
     /// </summary>
     private void WriteManifest()
     {
+        var withClips = Flags().Values.Where(HasClip).ToList();
+        TryWrite(ManifestPath, FlagManifest.Build(withClips));
+        TryWrite(Path.Combine(_directory, ClipListFileName), FlagManifest.BuildClips(withClips));
+    }
+
+    private void TryWrite(string path, string content)
+    {
         try
         {
-            WriteAtomically(
-                ManifestPath,
-                System.Text.Encoding.UTF8.GetBytes(
-                    FlagManifest.Build(Flags().Values.Where(HasClip))
-                )
-            );
+            WriteAtomically(path, System.Text.Encoding.UTF8.GetBytes(content));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            LogManifestFailed(exception);
+            LogManifestFailed(exception, path);
         }
     }
 
@@ -393,6 +471,11 @@ public sealed partial class FlagStore
         && FlagClipStatus.IsKnown(flag.Clip.Status)
         && double.IsFinite(flag.Position)
         && flag.Position >= 0.0
+        && (flag.Kind == FlagKinds.Sample) == (flag.Sample is not null)
+        && flag.Sample
+            is null
+                or { From: >= 0.0 and < double.PositiveInfinity, To: < double.PositiveInfinity }
+        && (flag.Sample is null || flag.Sample.To > flag.Sample.From)
         && (flag.Review is null || FlagOutcomes.IsKnown(flag.Review.Outcome));
 
     private static void TryDelete(string path)
@@ -411,6 +494,6 @@ public sealed partial class FlagStore
     )]
     private partial void LogUnreadable(Exception? exception, string path);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not write the flags manifest")]
-    private partial void LogManifestFailed(Exception exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not write {Path}")]
+    private partial void LogManifestFailed(Exception exception, string path);
 }

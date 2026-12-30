@@ -20,6 +20,13 @@ class Bench {
   fail = null;
   /** Makes the next note or review wait until it is called. */
   hold = null;
+  /** What was asked about videos, in order, and what is answered: a value, or an error thrown. */
+  asks = [];
+  session = null;
+  answers = [];
+  made = 0;
+  /** The time, ms; `tick` moves it on. */
+  clock = 1e12;
 
   constructor(...flags) {
     this.flags = new Map(flags.map((f) => [f.id, f]));
@@ -45,6 +52,18 @@ class Bench {
       capture: async (id) => (await write('capture', id), put(id, { clip: { status: 'pending' }, judge: null })),
       remove: async (id) => (await write('remove', id), void this.flags.delete(id)),
       clip: async () => new ArrayBuffer(8),
+      watching: async (...call) => (this.asks.push(['watching', ...call]), this.session),
+      // As the server does: whoever asks, the session is then there, and at work.
+      watch: async (...call) => {
+        this.asks.push(['watch', ...call]);
+        this.session = { state: 'fetching' };
+      },
+      samples: async (request) => {
+        this.asks.push(['samples', request.requestId, request.videoId, request.count]);
+        const answer = this.answers.length > 1 ? this.answers.shift() : this.answers[0];
+        if (answer instanceof Error) throw answer;
+        return await answer;
+      },
     };
     this.player = {
       playing: false, plays: [], muted: null,
@@ -69,7 +88,7 @@ class Bench {
   async start(hash = '') {
     if (hash) this.window.location.hash = hash;
     this.page = createReviewPage({
-      ...this, ask: async (text) => (this.asked.push(text), this.answer),
+      ...this, newId: () => `id-${++this.made}`, now: () => this.clock, ask: async (text) => (this.asked.push(text), this.answer),
     });
     await this.page.start();
     await settle();
@@ -330,7 +349,7 @@ describe('the review page', () => {
   });
 
   it('copies the record', async () => {
-    const details = bench.one((n) => n.tagName === 'DETAILS', 'the details');
+    const details = bench.one((n) => n.className === 'details', 'the details');
     details.open = true;
     details.dispatchEvent(event('toggle'));
     assert.match(bench.text, /gate reason/);
@@ -363,7 +382,7 @@ describe('the review page', () => {
     bench.window.navigator.clipboard.writeText = async () => {
       throw new Error('denied');
     };
-    const details = bench.one((n) => n.tagName === 'DETAILS', 'the details');
+    const details = bench.one((n) => n.className === 'details', 'the details');
     details.open = true;
     details.dispatchEvent(event('toggle'));
     await bench.click('Copy as JSON');
@@ -408,6 +427,433 @@ describe('a flag without its audio', () => {
   });
 });
 
+const ID = 'jNQXAC9IVRw';
+const sample = (changes = {}) => flag({
+  kind: 'sample', request_id: 'id-1:49400', position: 49.4, sample: { from: 48.4, to: 51.4 },
+  player_cuts: null, player: null,
+  judge: judge({ position: 27.4, region: [26.4, 29.4], cuts: [{ start: 27.4, end: 28.4, phrase: 'damn', phrases: ['damn'], source: 'server' }] }),
+  ...changes,
+});
+const run = { model: 'turbo', padding: 'off', started_at: null };
+const variants = [
+  { name: 'baseline', run, cuts: [{ start: 27.4, end: 28.4, phrase: 'damn' }] },
+  { name: 'profiles', run, cuts: [{ start: 27.6, end: 28.05, phrase: 'damn' }] },
+];
+const review = stored({
+  outcome: 'marked', region: [26.4, 29.4],
+  cuts: [{ start: 27.4, end: 28.4, verdict: 'timing' }], swears: [{ phrase: 'damn', start: 27.6, end: 28.1 }],
+});
+const rows = (bench) =>
+  bench.all((n) => n.tagName === 'TR').slice(1).map((row) => row.childNodes.map((cell) => cell.textContent));
+
+describe('a sample', () => {
+  let bench;
+  beforeEach(async () => (bench = await new Bench(sample({ variants })).start(`#${A}`)));
+  const mark = () => bench.click('Right swear, cut too long or short');
+
+  it('is called a swear, not a flag', () => {
+    assert.match(bench.text, /Swear at 0:49/);
+    assert.match(bench.text, /· added /);
+    assert.doesNotMatch(bench.text, /flagged here|Stayed silent/);
+  });
+  it('is marked from the cut’s edges, not the word’s', async () => {
+    await mark();
+    assert.equal(bench.edge('Start of “damn”').getAttribute('aria-valuenow'), '27.4');
+    assert.equal(bench.edge('End of “damn”').getAttribute('aria-valuenow'), '28.4');
+  });
+  it('still asks for the edges', async () => {
+    await mark();
+    assert.match(bench.text, /Placed at the edges of the cut/);
+    assert.equal(bench.button('Save review').disabled, true);
+  });
+  it('is deleted as a clip', async () => {
+    await bench.click('Delete clip');
+    assert.match(bench.asked[0], /this clip/);
+    assert.match(bench.text, /Clip deleted/);
+  });
+
+  describe('before it is reviewed', () => {
+    it('offers no other way of cutting', () =>
+      assert.doesNotMatch(bench.text, /Baseline|Word profiles|How each way of cutting does here/));
+    it('does not give them away in what is recorded', async () => {
+      const details = bench.one((n) => n.className === 'details', 'the details');
+      details.open = true;
+      details.dispatchEvent(event('toggle'));
+      await bench.click('Copy as JSON');
+      assert.doesNotMatch(bench.text, /27\.6 to 28\.05|baseline/);
+      assert.doesNotMatch(bench.window.copied, /baseline/);
+    });
+  });
+
+  describe('once it is', () => {
+    beforeEach(async () => {
+      await mark();
+      await bench.type(bench.field('Start'), '27.6');
+      await bench.type(bench.field('End'), '28.1');
+      await bench.click('Save review');
+    });
+    it('shows how each way of cutting does', () =>
+      assert.deepEqual(rows(bench), [
+        ['Baseline turbo, off', '1 of 1', '0.000 s', '0.500 s', '0'],
+        ['Word profiles turbo, off', '0 of 1', '0.050 s', '0.000 s', '0'],
+      ]));
+    it('plays them', async () => {
+      await bench.click('Word profiles');
+      await bench.click('Play');
+      assert.deepEqual(bench.player.muted, [{ start: 27.6, end: 28.05 }]);
+    });
+    it('draws the one being heard', async () => {
+      await bench.click('Word profiles');
+      assert.match(bench.text, /Word profiles, 0\.45 s/);
+      await bench.click('Original');
+      assert.doesNotMatch(bench.text, /Word profiles, 0\.45 s/);
+    });
+    it('says which is being heard', async () => {
+      await bench.click('Baseline');
+      assert.equal(bench.button('Baseline').getAttribute('aria-pressed'), 'true');
+      assert.equal(bench.button('Original').getAttribute('aria-pressed'), 'false');
+    });
+  });
+});
+
+describe('a flag kept as silent', () => {
+  it('offers no other way of cutting: it can still be marked', async () => {
+    const bench = await new Bench(flag({ variants, review: stored({ outcome: 'silent_no_cut' }) })).start(`#${A}`);
+    assert.doesNotMatch(bench.text, /Baseline/);
+  });
+});
+
+describe('going on to a clip without what was being heard', () => {
+  it('goes back to the original', async () => {
+    const bench = await new Bench(sample({ variants, review }), second()).start(`#${A}`);
+    await bench.click('Word profiles');
+    await bench.go(B);
+    assert.equal(bench.button('Original').getAttribute('aria-pressed'), 'true');
+    await bench.click('Play');
+    assert.deepEqual(bench.player.muted, []);
+  });
+});
+
+describe('all clips together', () => {
+  const C = '20261225-115800-00000003';
+  const third = { ...variants[1], name: 'wide', cuts: [{ start: 27, end: 29, phrase: 'damn' }] };
+
+  it('counts samples and flags apart, and how many are in both reports', async () => {
+    const bench = await new Bench(
+      sample({ variants, review }),
+      sample({ id: B, variants: [variants[0]], review }),
+      flag({ id: C, variants, review }),
+    ).start();
+    assert.match(bench.text, /Swears added from videos\s+1 of 2 reviewed clips/);
+    assert.match(bench.text, /Flags\s+1 of 1 reviewed clip\b/);
+    assert.equal(rows(bench).length, 5); // Two tables: the second's heading is among them.
+  });
+  it('says what the samples cannot show', async () => {
+    const bench = await new Bench(sample({ variants, review })).start();
+    assert.match(bench.text, /Swears today’s filter found\. This says nothing about ones it missed\./);
+  });
+  it('compares one other at a time', async () => {
+    const bench = await new Bench(sample({ variants: [...variants, third], review })).start();
+    assert.doesNotMatch(bench.one((n) => n.tagName === 'TBODY', 'the table').textContent, /Wide/);
+    await bench.click('Wide');
+    assert.deepEqual(rows(bench).map(([name]) => name), ['Baseline turbo, off', 'Wide turbo, off']);
+    assert.equal(bench.button('Wide').getAttribute('aria-pressed'), 'true');
+  });
+  it('says how to make reports when there are none', async () => {
+    const bench = await new Bench(sample({ variants: [], review })).start();
+    assert.match(bench.text, /make two reports/);
+  });
+  it('is not there before anything is reviewed, nor while a clip is open', async () => {
+    const none = await new Bench(sample({ variants })).start();
+    assert.doesNotMatch(none.text, /How each way of cutting does over all/);
+    const open = await new Bench(sample({ variants, review })).start(`#${A}`);
+    assert.doesNotMatch(open.text, /How each way of cutting does over all/);
+  });
+  it('is gone back to from the list, and read again', async () => {
+    const bench = await new Bench(sample({ variants: [], review })).start(`#${A}`);
+    bench.flags.set(A, sample({ variants, review }));
+    await bench.go(bench.one((n) => n.textContent === 'All clips together', 'the way back').href);
+    assert.match(bench.text, /1 of 1 reviewed clip/);
+  });
+  it('says so when the clips cannot be read', async () => {
+    const bench = new Bench(sample({ variants, review }));
+    bench.api.get = async () => { throw new ApiError('FoulFilter did not answer.'); };
+    await bench.start();
+    assert.match(bench.text, /could not be read\. FoulFilter did not answer/);
+  });
+});
+
+describe('adding swears from a video', () => {
+  let bench;
+  beforeEach(async () => {
+    bench = await new Bench().start();
+    bench.answers = [{ heard: 1, wanted: 10, ids: [], done: false }];
+  });
+  const link = () => bench.field('YouTube link');
+  const press = async (typed = `https://youtu.be/${ID}`) => {
+    await bench.type(link(), typed);
+    await bench.click('Add');
+  };
+  const waiting = () => bench.window.timers.filter((timer) => timer.run && timer.wait === 3000);
+  const tick = async () => {
+    bench.clock += 3000;
+    const [timer] = waiting();
+    const { run } = timer;
+    timer.run = null;
+    run();
+    await settle();
+  };
+  const names = () => bench.asks.map(([name]) => name);
+
+  it('starts the video and asks, with the count typed', async () => {
+    await bench.type(bench.one((n) => n.getAttribute('aria-label') === 'How many swears', 'the count'), '4');
+    await press();
+    assert.deepEqual(bench.asks, [['watching', ID], ['watch', ID], ['samples', 'id-1', ID, 4]]);
+  });
+  it('counts up', async () => {
+    await press();
+    assert.match(bench.text, /Listening… heard 1 of 10/);
+    bench.answers = [{ heard: 4, wanted: 10, ids: [], done: false }];
+    await tick();
+    assert.match(bench.text, /Listening… heard 4 of 10/);
+  });
+  it('is the same request each time', async () => {
+    await press();
+    await tick();
+    assert.deepEqual(names(), ['watching', 'watch', 'samples', 'samples']);
+    assert.deepEqual(bench.asks[3], bench.asks[2]);
+  });
+  it('keeps the session going, but seldom: each time moves its playhead to the start', async () => {
+    await press();
+    for (let i = 0; i < 14; i++) await tick();
+    assert.equal(names().filter((name) => name === 'watch').length, 1);
+    await tick();
+    assert.equal(names().filter((name) => name === 'watch').length, 2);
+  });
+  it('starts the session again at once after no answer: the service may have restarted', async () => {
+    await press();
+    bench.answers = [new ApiError('FoulFilter did not answer.'), { heard: 1, wanted: 10, ids: [], done: false }];
+    await tick();
+    await tick();
+    assert.deepEqual(names().slice(3), ['samples', 'watch', 'samples']);
+  });
+  for (const state of ['queued', 'fetching', 'preparing', 'transcribing']) {
+    it(`leaves a session that is ${state} to whoever is watching`, async () => {
+      bench.session = { state };
+      await press();
+      await tick();
+      assert.deepEqual(names(), ['watching', 'samples', 'watching', 'samples']);
+    });
+  }
+  it('says it is waiting for them, and that the count may stand still', async () => {
+    bench.session = { state: 'transcribing' };
+    bench.answers = [{ heard: 0, wanted: 10, ids: [], done: false }];
+    await press();
+    assert.match(bench.text, /already being filtered/);
+    assert.match(bench.text, /heard 0 of 10/);
+    assert.match(bench.text, /can stay at 0 until nearly all of it is heard/);
+  });
+  it('says no such thing of its own session', async () => {
+    await press();
+    assert.doesNotMatch(bench.text, /already being filtered/);
+  });
+  it('takes over when they leave', async () => {
+    bench.session = { state: 'transcribing' };
+    await press();
+    bench.session = null;
+    await tick();
+    assert.deepEqual(names().slice(2), ['watching', 'watch', 'samples']);
+  });
+  it('does not try again a fetch that failed while they watched', async () => {
+    bench.session = { state: 'fetching' };
+    await press();
+    bench.session = { state: 'failed' };
+    bench.answers = [new ApiError('Sign in to confirm you’re not a bot.', 409)];
+    await tick();
+    assert.deepEqual(names().slice(2), ['watching', 'samples']);
+    assert.equal(waiting().length, 0);
+  });
+  it('tries again one that failed before, being asked to', async () => {
+    bench.session = { state: 'failed' };
+    await press();
+    assert.deepEqual(names(), ['watching', 'watch', 'samples']);
+  });
+  it('starts one again that is no longer working', async () => {
+    bench.session = { state: 'complete' };
+    await press();
+    assert.deepEqual(names(), ['watching', 'watch', 'samples']);
+  });
+  it('stops at the answer, and lists the clips', async () => {
+    await press();
+    bench.flags.set(A, sample({ clip: { status: 'captured', error: null, start: 22, end: 72 } }));
+    bench.answers = [{ heard: 1, wanted: 10, ids: [A], done: true }];
+    await tick();
+    assert.equal(waiting().length, 0);
+    assert.match(bench.text, /Added 1 swear in 1 clip\. That is all there are\./);
+    assert.match(bench.text, /To review \(1\)/);
+  });
+  it('stops at a refusal, and gives the reason', async () => {
+    await press();
+    bench.answers = [new ApiError('Sign in to confirm you’re not a bot.', 409)];
+    await tick();
+    assert.equal(waiting().length, 0);
+    assert.match(bench.text, /Sign in to confirm/);
+    assert.equal(bench.button('Add').disabled, false);
+  });
+  it('asks again when there was no answer, as the same request', async () => {
+    bench.answers = [new ApiError('FoulFilter did not answer.'), { heard: 2, wanted: 10, ids: [], done: false }];
+    await press();
+    assert.match(bench.text, /did not answer\. Trying again/);
+    await tick();
+    assert.match(bench.text, /heard 2 of 10/);
+    assert.deepEqual(bench.asks.at(-1), ['samples', 'id-1', ID, 10]);
+  });
+  it('stops when told to', async () => {
+    await press();
+    await bench.click('Stop');
+    assert.equal(waiting().length, 0);
+    assert.equal(bench.document.activeElement, bench.button('Add'));
+  });
+  it('stops when the page is left', async () => {
+    await press();
+    bench.window.dispatchEvent(event('pagehide'));
+    assert.equal(waiting().length, 0);
+  });
+  it('does not go on when the page is left with a question still out', async () => {
+    let answer;
+    bench.answers = [new Promise((resolve) => (answer = resolve))];
+    await press();
+    bench.window.dispatchEvent(event('pagehide'));
+    answer({ heard: 1, wanted: 10, ids: [], done: false });
+    await settle();
+    assert.equal(waiting().length, 0);
+  });
+  it('is another request the next time', async () => {
+    await press();
+    await bench.click('Stop');
+    await bench.click('Add');
+    assert.equal(bench.asks.at(-1)[1], 'id-2');
+  });
+  it('goes on with its own session the next time, though that is at work', async () => {
+    await press();
+    await bench.click('Stop');
+    await bench.click('Add');
+    assert.deepEqual(names().slice(3), ['watch', 'samples']);
+  });
+  it('does not take a session for its own once that must have run out', async () => {
+    await press();
+    await bench.click('Stop');
+    bench.clock += 120_000;
+    await bench.click('Add');
+    assert.deepEqual(names().slice(3), ['watching', 'samples']);
+  });
+  it('knows its own by the video', async () => {
+    await press();
+    await bench.click('Stop');
+    await press('abcdefghijk');
+    assert.deepEqual(names().slice(3), ['watching', 'samples']);
+  });
+  it('takes Enter in a field for Add', async () => {
+    await bench.type(link(), ID);
+    link().dispatchEvent(event('keydown', { key: 'Enter' }));
+    await settle();
+    assert.deepEqual(names(), ['watching', 'watch', 'samples']);
+  });
+  it('asks nothing for what is no link, and says so', async () => {
+    await press('https://example.com/watch?v=jNQXAC9IVRw');
+    assert.deepEqual(bench.asks, []);
+    assert.match(bench.text, /not a link to a YouTube video/);
+    assert.equal(link().getAttribute('aria-invalid'), 'true');
+  });
+  it('asks nothing for a count it cannot have', async () => {
+    await bench.type(bench.one((n) => n.getAttribute('aria-label') === 'How many swears', 'the count'), '51');
+    await press();
+    assert.deepEqual(bench.asks, []);
+    assert.match(bench.text, /Ask for 1 to 50 swears/);
+  });
+});
+
+describe('coming back to the page', () => {
+  const comeBack = async (bench) => {
+    bench.document.dispatchEvent(event('visibilitychange'));
+    await settle();
+  };
+
+  it('shows a report made meanwhile on the clip that is open', async () => {
+    const bench = await new Bench(sample({ variants: [], review })).start(`#${A}`);
+    assert.doesNotMatch(bench.text, /Word profiles/);
+    bench.flags.set(A, sample({ variants, review }));
+    await comeBack(bench);
+    assert.equal(rows(bench).length, 2);
+  });
+  it('leaves an unsaved review and note as they were', async () => {
+    const bench = await new Bench(sample({ variants: [] })).start(`#${A}`);
+    await bench.click('Right swear, cut too long or short');
+    await bench.type(bench.field('Start'), '27.6');
+    const note = bench.one((n) => n.tagName === 'TEXTAREA', 'the note');
+    await bench.type(note, 'Half typed');
+    bench.flags.set(A, sample({ variants, note: 'From elsewhere' }));
+    await comeBack(bench);
+    assert.equal(bench.field('Start').value, '27.600');
+    assert.equal(note.value, 'Half typed');
+    assert.equal(bench.unsaved, true);
+  });
+  it('keeps what a save answered, though the clip was read before it', async () => {
+    const bench = await new Bench(flag({ variants })).start(`#${A}`);
+    await bench.judgeAll();
+    for (const accept of bench.all((n) => n.tagName === 'BUTTON' && n.textContent === 'Accept')) accept.dispatchEvent(event('click'));
+    await settle();
+    const { get } = bench.api;
+    let answer;
+    bench.api.get = async (id) => {
+      const old = await get(id);
+      await new Promise((resolve) => (answer = resolve));
+      return old;
+    };
+    await comeBack(bench);
+    await bench.click('Save review');
+    answer();
+    await settle();
+    assert.match(bench.text, /Review saved/);
+    assert.equal(rows(bench).length, 2);
+  });
+  it('says nothing when the service is not there', async () => {
+    const bench = await new Bench(sample({ variants, review })).start(`#${A}`);
+    bench.api.get = async () => { throw new ApiError('FoulFilter did not answer.'); };
+    await comeBack(bench);
+    assert.doesNotMatch(bench.text, /did not answer/);
+  });
+});
+
+describe('two reports not made alike', () => {
+  const unlike = [variants[0], { ...variants[1], run: { ...run, model: 'base' } }];
+  it('are warned of under a clip', async () => {
+    const bench = await new Bench(sample({ variants: unlike, review })).start(`#${A}`);
+    assert.match(bench.text, /not made alike: different models/);
+  });
+  it('are warned of over the totals', async () => {
+    const bench = await new Bench(sample({ variants: unlike, review })).start();
+    assert.match(bench.text, /not made alike: different models/);
+  });
+  it('are not when they are', async () => {
+    const bench = await new Bench(sample({ variants, review })).start();
+    assert.doesNotMatch(bench.text, /not made alike/);
+  });
+});
+
+describe('text from a report', () => {
+  it('is only ever text', async () => {
+    const markup = '<img src=x onerror=alert(1)>';
+    const bench = await new Bench(sample({
+      review, variants: variants.map((variant) => ({ ...variant, run: { model: markup, padding: markup, started_at: markup } })),
+    })).start(`#${A}`);
+    assert.ok(bench.text.includes(markup));
+    await bench.go('');
+    assert.ok(bench.text.includes(markup));
+    assert.equal(bench.all((n) => n.tagName === 'IMG').length, 0);
+  });
+});
+
 describe('text from a video', () => {
   it('is only ever text, and a strange address no link', async () => {
     const title = '<img src=x onerror=alert(1)>';
@@ -431,6 +877,30 @@ describe('the server', () => {
       ['DELETE', `/flags/${A}`, 'application/json', undefined],
       ['POST', `/flags/${A}/capture`, 'application/json', undefined],
     ]);
+  });
+  it('is asked about a video, and for its swears', async () => {
+    const calls = [];
+    const api = createApi(async (path, o) => {
+      calls.push([o.method, path, o.body && JSON.parse(o.body)]);
+      return { ok: true, status: 202, json: async () => ({ heard: 1, wanted: 2, ids: [] }) };
+    });
+    await api.watching(ID);
+    await api.watch(ID);
+    const answer = await api.samples({ requestId: 'r', videoId: ID, count: 2 });
+    assert.deepEqual(calls, [
+      ['GET', `/watch/youtube/${ID}`, undefined],
+      ['POST', '/watch', { provider: 'youtube', video_id: ID, position: 0 }],
+      ['POST', '/flags/samples', { request_id: 'r', provider: 'youtube', video_id: ID, count: 2 }],
+    ]);
+    assert.deepEqual(answer, { heard: 1, wanted: 2, ids: [], done: false });
+  });
+  it('says the samples are made with a 201', async () => {
+    const api = createApi(async () => ({ ok: true, status: 201, json: async () => ({ heard: 0, wanted: 2, ids: [] }) }));
+    assert.equal((await api.samples({})).done, true);
+  });
+  it('has no session for a video it does not know', async () => {
+    const api = createApi(async () => ({ ok: false, status: 404, json: async () => ({ detail: 'No.' }) }));
+    assert.equal(await api.watching(ID), null);
   });
   it('has its own sentence passed on', () =>
     assert.rejects(
