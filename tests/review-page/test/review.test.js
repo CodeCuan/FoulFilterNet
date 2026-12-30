@@ -536,6 +536,16 @@ describe('marking by ear', () => {
     assert.equal(bench.window.location.hash, `#${A}`);
     assert.match(bench.text, /Nothing is lost/);
   });
+  it('takes the swears of one cut one at a time, and says which', async () => {
+    const burst = sample({
+      judge: judge({ region: [26.4, 29.4], cuts: [{ start: 27.4, end: 28.4, phrase: 'damn, damn', phrases: ['damn', 'damn'], source: 'server' }] }),
+    });
+    bench = await new Bench(burst).start(`#${A}`);
+    assert.match(bench.text, /2 swears under one cut, to mark one at a time\. .* where the first begins/);
+    await drag(27.5, 27.8);
+    await bench.click('This is the swear');
+    assert.match(bench.text, /where “damn” \(2 of 2\) begins/);
+  });
   it('cannot be saved before it is marked', () =>
     assert.equal(bench.button('Save and next').disabled, true));
 

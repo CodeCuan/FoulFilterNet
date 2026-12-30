@@ -1821,14 +1821,21 @@ export function createReviewPage({ document, window, root, api, player, ask, new
     const stops = model.blockers(judge, draft);
     const starts = '“Swear starts here”';
     const ends = '“Swear ends here”';
+    const press = (what) => `press ${starts} where ${what} begins and ${ends} where it stops.`;
+    // Several swears under one cut all start as the whole cut, so say which is being placed.
+    const siblings = mark ? model.liveMarks(judge, draft).filter((m) => m.cut !== null && m.cut === mark.cut) : [];
+    const placed = siblings.filter((m) => m.startSet && m.endSet).length;
+    const which = mark && model.title(mark) + (siblings.length > 1 ? ` (${placed + 1} of ${siblings.length})` : '');
     let task;
     if (selection) task = 'You have dragged across part of the clip. Play plays just that.';
-    else if (mark && !mark.startSet && !mark.endSet) task = `Play it, then press ${starts} where ${model.title(mark)} begins and ${ends} where it stops.`;
-    else if (mark && !mark.endSet) task = `Now press ${ends} where ${model.title(mark)} stops.`;
-    else if (mark && !mark.startSet) task = `Now press ${starts} where ${model.title(mark)} begins.`;
+    else if (mark && !mark.startSet && !mark.endSet) task = `Play it, then ${press(which)}`;
+    else if (mark && !mark.endSet) task = `Now press ${ends} where ${which} stops.`;
+    else if (mark && !mark.startSet) task = `Now press ${starts} where ${which} begins.`;
     else if (!mark && cut !== undefined) {
       const { start, phrases, phrase } = judge.cuts[cut];
-      task = `Play it, then press ${starts} where “${phrases.join(' + ') || phrase}” (near ${seconds(start)}) begins and ${ends} where it stops.`;
+      task = phrases.length > 1
+        ? `${phrases.length} swears under one cut, to mark one at a time. Play it, then ${press('the first')}`
+        : `Play it, then ${press(`“${phrases[0] ?? phrase}” (near ${seconds(start)})`)}`;
     } else if (mark) {
       task = `${model.title(mark)} is marked: ${seconds(mark.start)} to ${seconds(mark.end)}, ${(mark.end - mark.start).toFixed(2)} s.`;
       if (stops.length > 0) task += ` ${stops[0].text}`;
